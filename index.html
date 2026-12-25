@@ -906,6 +906,16 @@
       const appEl = document.getElementById("app");
       appEl.style.fontFamily = `'${state.fontFamily}', system-ui, sans-serif`;
 
+      const hasOpenModal = Boolean(
+        state.loginModalOpen ||
+          state.extraModalOpen ||
+          state.editingFixedItem ||
+          state.payModalProvider ||
+          state.shareModalOpen ||
+          state.settingsModalOpen
+      );
+      document.body.style.overflow = hasOpenModal ? "hidden" : "";
+
       appEl.innerHTML = `
         <div class="min-h-screen bg-[#F5F3EF] text-slate-900 pb-24">
           ${
@@ -1454,9 +1464,9 @@
           ${
             state.loginModalOpen
               ? `
-                <div class="fixed inset-0 z-50 bg-slate-950/60 flex items-end sm:items-center justify-center p-0 sm:p-4">
-                  <div class="bg-white w-full sm:max-w-sm rounded-t-3xl sm:rounded-3xl p-5 space-y-4 shadow-2xl">
-                    <div class="flex items-center justify-between">
+                <div data-backdrop="close" class="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-3 sm:p-4">
+                  <div class="bg-white w-full sm:max-w-sm rounded-3xl max-h-[85dvh] flex flex-col overflow-hidden shadow-2xl">
+                    <div class="flex items-center justify-between px-5 py-4 border-b border-slate-100 shrink-0 bg-white">
                       <div class="flex items-center gap-2">
                         <div class="w-9 h-9 rounded-xl bg-[#0F1E3A] text-white flex items-center justify-center">${
                           ICONS.key
@@ -1466,12 +1476,12 @@
                           <p class="text-[11px] font-semibold text-slate-500">Inicia sesión con tu cuenta de Firebase</p>
                         </div>
                       </div>
-                      <button type="button" data-action="close-modals" class="p-2 rounded-full bg-slate-100 text-slate-600">${
+                      <button type="button" data-action="close-modals" aria-label="Cerrar" class="p-2.5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700">${
                         ICONS.close
                       }</button>
                     </div>
 
-                    <form id="login-form" class="space-y-3">
+                    <form id="login-form" class="overflow-y-auto flex-1 px-5 py-4 space-y-3">
                       <div class="space-y-1">
                         <label class="text-xs font-extrabold text-slate-600 uppercase">Correo electrónico</label>
                         <input type="email" id="login-email" required autocomplete="email" value="${esc(
@@ -1514,16 +1524,16 @@
           ${
             state.isAdmin && state.extraModalOpen
               ? `
-                <div class="fixed inset-0 z-50 bg-slate-950/60 flex items-end sm:items-center justify-center p-0 sm:p-4">
-                  <div class="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl max-h-[90vh] overflow-y-auto p-5 space-y-4 shadow-2xl">
-                    <div class="flex items-center justify-between">
+                <div data-backdrop="close" class="fixed inset-0 z-50 bg-slate-950/60 flex items-end sm:items-center justify-center p-2 sm:p-4">
+                  <div class="bg-white w-full sm:max-w-md rounded-3xl max-h-[85dvh] flex flex-col overflow-hidden shadow-2xl">
+                    <div class="flex items-center justify-between px-5 py-3.5 border-b border-slate-100 shrink-0 bg-white">
                       <h3 class="text-lg font-extrabold text-slate-900">Añadir toque extra</h3>
-                      <button type="button" data-action="close-modals" class="p-2 rounded-full bg-slate-100 text-slate-600">${
+                      <button type="button" data-action="close-modals" aria-label="Cerrar" class="p-2.5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700">${
                         ICONS.close
                       }</button>
                     </div>
 
-                    <form id="extra-form" class="space-y-4">
+                    <form id="extra-form" class="overflow-y-auto flex-1 px-5 py-4 space-y-4">
                       <div class="space-y-1.5">
                         <label class="text-xs font-extrabold text-slate-600 uppercase">Proveedor</label>
                         <div class="grid grid-cols-3 gap-2">
@@ -1654,17 +1664,17 @@
           ${
             state.isAdmin && state.editingFixedItem
               ? `
-                <div class="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
-                  <div class="bg-white w-full max-w-sm rounded-3xl p-5 space-y-4 shadow-2xl">
-                    <div class="flex items-center justify-between">
+                <div data-backdrop="close" class="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
+                  <div class="bg-white w-full max-w-sm rounded-3xl max-h-[85dvh] flex flex-col overflow-hidden shadow-2xl">
+                    <div class="flex items-center justify-between px-5 py-4 border-b border-slate-100 shrink-0 bg-white">
                       <h3 class="text-base font-extrabold text-slate-900">Editar ${esc(
                         state.editingFixedItem.title
                       )}</h3>
-                      <button type="button" data-action="close-modals" class="p-1.5 rounded-full bg-slate-100 text-slate-600">${
+                      <button type="button" data-action="close-modals" aria-label="Cerrar" class="p-2 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700">${
                         ICONS.close
                       }</button>
                     </div>
-                    <form id="edit-fixed-form" class="space-y-3">
+                    <form id="edit-fixed-form" class="overflow-y-auto flex-1 px-5 py-4 space-y-3">
                       <div class="space-y-1">
                         <label class="text-xs font-extrabold text-slate-600 uppercase">Hora</label>
                         <input type="time" id="edit-fixed-time" value="${esc(
@@ -1689,17 +1699,17 @@
           ${
             state.isAdmin && state.payModalProvider
               ? `
-                <div class="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
-                  <div class="bg-white w-full max-w-sm rounded-3xl p-5 space-y-4 shadow-2xl">
-                    <div class="flex items-center justify-between">
+                <div data-backdrop="close" class="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
+                  <div class="bg-white w-full max-w-sm rounded-3xl max-h-[85dvh] flex flex-col overflow-hidden shadow-2xl">
+                    <div class="flex items-center justify-between px-5 py-4 border-b border-slate-100 shrink-0 bg-white">
                       <h3 class="text-base font-extrabold text-slate-900">Registrar pago de ${esc(
                         PROVIDERS[state.payModalProvider]?.name
                       )}</h3>
-                      <button type="button" data-action="close-modals" class="p-1.5 rounded-full bg-slate-100 text-slate-600">${
+                      <button type="button" data-action="close-modals" aria-label="Cerrar" class="p-2 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700">${
                         ICONS.close
                       }</button>
                     </div>
-                    <form id="pay-form" class="space-y-3">
+                    <form id="pay-form" class="overflow-y-auto flex-1 px-5 py-4 space-y-3">
                       <p class="text-xs font-medium text-slate-600">
                         Los toques de <strong>${esc(
                           PROVIDERS[state.payModalProvider]?.name
@@ -1723,52 +1733,131 @@
           ${
             state.shareModalOpen
               ? `
-                <div class="fixed inset-0 z-50 bg-slate-950/60 flex items-end sm:items-center justify-center p-0 sm:p-4">
-                  <div class="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl max-h-[90vh] overflow-y-auto p-5 space-y-4 shadow-2xl">
-                    <div class="flex items-center justify-between">
+                <div data-backdrop="close" class="fixed inset-0 z-50 bg-slate-950/60 flex items-end sm:items-center justify-center p-2 sm:p-4">
+                  <div class="bg-white w-full sm:max-w-md rounded-3xl max-h-[85dvh] flex flex-col overflow-hidden shadow-2xl">
+                    <div class="flex items-center justify-between px-5 py-3.5 border-b border-slate-100 shrink-0 bg-white">
                       <h3 class="text-lg font-extrabold text-slate-900">Compartir con Jefe</h3>
-                      <button type="button" data-action="close-modals" class="p-2 rounded-full bg-slate-100 text-slate-600">${
+                      <button type="button" data-action="close-modals" aria-label="Cerrar" class="p-2.5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700">${
                         ICONS.close
                       }</button>
                     </div>
 
-                    <div class="bg-slate-50 border border-slate-200 rounded-2xl p-3.5">
-                      <p class="text-[11px] font-extrabold uppercase text-slate-500 mb-2">Resumen corto por rango</p>
-                      <pre class="whitespace-pre-wrap font-sans text-xs font-semibold text-slate-800 leading-relaxed">${esc(
-                        bossSummaryText
-                      )}</pre>
+                    <div class="overflow-y-auto flex-1 px-5 py-4 space-y-4">
+                      <div class="bg-slate-50 border border-slate-200 rounded-2xl p-3.5">
+                        <p class="text-[11px] font-extrabold uppercase text-slate-500 mb-2">Resumen corto por rango</p>
+                        <pre class="whitespace-pre-wrap font-sans text-xs font-semibold text-slate-800 leading-relaxed">${esc(
+                          bossSummaryText
+                        )}</pre>
+                      </div>
+
+                      <div class="grid grid-cols-2 gap-2.5">
+                        <button type="button" data-action="copy-summary" class="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-900 text-xs font-extrabold transition">
+                          ${state.copiedSummary ? ICONS.check : ICONS.copy}
+                          <span>${state.copiedSummary ? "Copiado" : "Copiar texto"}</span>
+                        </button>
+                        <a href="https://wa.me/?text=${encodeURIComponent(
+                          bossSummaryText
+                        )}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold transition">
+                          ${ICONS.whatsapp}
+                          <span>WhatsApp</span>
+                        </a>
+                      </div>
+
+                      <div class="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
+                        ${
+                          state.isAdmin
+                            ? `
+                              <div class="text-xs font-semibold text-slate-600">Bloquear edición antes de mostrarle el teléfono a tu jefe:</div>
+                              <button type="button" data-action="admin-logout" class="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#0F1E3A] text-white text-xs font-extrabold">
+                                ${ICONS.lock}
+                                <span>Bloquear</span>
+                              </button>
+                            `
+                            : `
+                              <div class="text-xs font-semibold text-slate-600 flex items-center gap-1.5">
+                                <span class="text-slate-400 shrink-0">${ICONS.lock}</span>
+                                <span>Edición bloqueada: tu jefe puede ver el calendario y el resumen sin modificar nada.</span>
+                              </div>
+                            `
+                        }
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              `
+              : ""
+          }
+
+          <!-- MODAL: AJUSTES -->
+          ${
+            state.isAdmin && state.settingsModalOpen
+              ? `
+                <div data-backdrop="close" class="fixed inset-0 z-50 bg-slate-950/60 flex items-end sm:items-center justify-center p-2 sm:p-4">
+                  <div class="bg-white w-full sm:max-w-md rounded-3xl max-h-[85dvh] flex flex-col overflow-hidden shadow-2xl">
+                    <div class="flex items-center justify-between px-5 py-3.5 border-b border-slate-100 shrink-0 bg-white">
+                      <h3 class="text-lg font-extrabold text-slate-900">Ajustes</h3>
+                      <button type="button" data-action="close-modals" aria-label="Cerrar" class="p-2.5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700">${
+                        ICONS.close
+                      }</button>
                     </div>
 
-                    <div class="grid grid-cols-2 gap-2.5">
-                      <button type="button" data-action="copy-summary" class="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-900 text-xs font-extrabold transition">
-                        ${state.copiedSummary ? ICONS.check : ICONS.copy}
-                        <span>${state.copiedSummary ? "Copiado" : "Copiar texto"}</span>
-                      </button>
-                      <a href="https://wa.me/?text=${encodeURIComponent(
-                        bossSummaryText
-                      )}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold transition">
-                        ${ICONS.whatsapp}
-                        <span>WhatsApp</span>
-                      </a>
-                    </div>
+                    <div class="overflow-y-auto flex-1 px-5 py-4 space-y-4">
+                      <div class="space-y-3.5">
+                        <div class="space-y-1">
+                          <label class="text-xs font-extrabold text-slate-600 uppercase">Valor de cada toque (USD)</label>
+                          <input type="number" id="set-touch-rate" min="1" step="0.5" value="${
+                            state.touchRateUsd
+                          }" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm font-bold" />
+                        </div>
 
-                    <div class="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
-                      ${
-                        state.isAdmin
-                          ? `
-                            <div class="text-xs font-semibold text-slate-600">Bloquear edición antes de mostrarle el teléfono a tu jefe:</div>
-                            <button type="button" data-action="admin-logout" class="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#0F1E3A] text-white text-xs font-extrabold">
-                              ${ICONS.lock}
-                              <span>Bloquear</span>
+                        <div class="space-y-1">
+                          <div class="flex items-center justify-between">
+                            <label class="text-xs font-extrabold text-slate-600 uppercase">Tasa BCV (Bs. por $1)</label>
+                            <button type="button" data-action="refresh-bcv" class="text-xs font-extrabold text-[#1E40AF] inline-flex items-center gap-1">
+                              ${ICONS.refresh(state.bcvLoading)}
+                              Actualizar en vivo
                             </button>
-                          `
-                          : `
-                            <div class="text-xs font-semibold text-slate-600 flex items-center gap-1.5">
-                              <span class="text-slate-400 shrink-0">${ICONS.lock}</span>
-                              <span>Edición bloqueada: tu jefe puede ver el calendario y el resumen sin modificar nada.</span>
-                            </div>
-                          `
-                      }
+                          </div>
+                          <input type="number" id="set-bcv-rate" min="1" step="0.01" value="${
+                            state.bcvRate
+                          }" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm font-bold" />
+                          ${
+                            state.bcvUpdatedAt && !state.bcvManual
+                              ? `<p class="text-[11px] font-semibold text-slate-500">Actualizada hoy a las ${esc(
+                                  state.bcvUpdatedAt
+                                )}</p>`
+                              : ""
+                          }
+                        </div>
+
+                        <div class="space-y-1">
+                          <label class="text-xs font-extrabold text-slate-600 uppercase">Próxima fecha estimada de pago</label>
+                          <input type="date" id="set-pay-date" value="${esc(
+                            state.expectedPayDate
+                          )}" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm font-bold" />
+                        </div>
+
+                        <div class="space-y-1.5">
+                          <label class="text-xs font-extrabold text-slate-600 uppercase">Tipografía</label>
+                          <div class="grid grid-cols-2 gap-2">
+                            ${FONT_OPTIONS.map(
+                              (f) => `
+                                <button type="button" data-action="set-font" data-font="${esc(
+                                  f.id
+                                )}" style="font-family:'${esc(
+                                f.id
+                              )}',sans-serif" class="py-2 px-3 rounded-xl text-xs font-bold border transition ${
+                                state.fontFamily === f.id
+                                  ? "bg-[#0F1E3A] text-white border-[#0F1E3A]"
+                                  : "bg-slate-50 text-slate-700 border-slate-200"
+                              }">${esc(f.label)}</button>
+                              `
+                            ).join("")}
+                          </div>
+                        </div>
+                      </div>
+
+                      <button type="button" data-action="close-modals" class="w-full py-2.5 rounded-xl bg-[#0F1E3A] text-white text-sm font-extrabold">Listo</button>
                     </div>
                   </div>
                 </div>
@@ -2059,6 +2148,16 @@
       // Delegación de clics para botones con data-action
       const appEl = document.getElementById("app");
       appEl.onclick = async (e) => {
+        if (e.target.dataset && e.target.dataset.backdrop === "close") {
+          state.loginModalOpen = false;
+          state.shareModalOpen = false;
+          state.settingsModalOpen = false;
+          state.extraModalOpen = false;
+          state.editingFixedItem = null;
+          state.payModalProvider = null;
+          render();
+          return;
+        }
         const btn = e.target.closest("[data-action]");
         if (!btn) return;
         const action = btn.dataset.action;
