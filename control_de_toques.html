@@ -1,0 +1,2238 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Control de Toques</title>
+  <meta name="theme-color" content="#0F1E3A" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Mis Toques" />
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@500;700;800&family=Inter:wght@500;600;700;800&family=Nunito:wght@600;700;800;900&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap"
+    rel="stylesheet"
+  />
+</head>
+<body class="bg-[#F5F3EF] text-slate-900 antialiased selection:bg-blue-200">
+  <!-- Contenedor principal renderizado por la app -->
+  <div id="app"></div>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+    import {
+      getAuth,
+      signInWithEmailAndPassword,
+      signOut,
+      onAuthStateChanged,
+    } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+    import {
+      initializeFirestore,
+      getFirestore,
+      persistentLocalCache,
+      persistentMultipleTabManager,
+      doc,
+      onSnapshot,
+      setDoc,
+    } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+    // =========================================================================
+    // 1. CONFIGURACIÓN DE FIREBASE (Proyecto control-toques)
+    // =========================================================================
+    const firebaseConfig = {
+      apiKey: "AIzaSyA7t88tAW1NdDYJmqsu3M7XmMBXfpUu7Dg",
+      authDomain: "control-toques.firebaseapp.com",
+      projectId: "control-toques",
+      storageBucket: "control-toques.firebasestorage.app",
+      messagingSenderId: "315755732588",
+      appId: "1:315755732588:web:3a384a4a2f83ebf2850249",
+    };
+
+    let firebaseApp = null;
+    let auth = null;
+    let db = null;
+    let boardDocRef = null;
+
+    try {
+      firebaseApp = initializeApp(firebaseConfig);
+      auth = getAuth(firebaseApp);
+      try {
+        // Caché offline persistente para revisar y guardar sin internet
+        db = initializeFirestore(firebaseApp, {
+          localCache: persistentLocalCache({
+            tabManager: persistentMultipleTabManager(),
+          }),
+        });
+      } catch (cacheErr) {
+        db = getFirestore(firebaseApp);
+      }
+      boardDocRef = doc(db, "tableros", "principal");
+    } catch (initErr) {
+      console.error("Error inicializando Firebase:", initErr);
+    }
+
+    // =========================================================================
+    // 2. CONSTANTES DE PROVEEDORES, TIPOGRAFÍAS Y FECHAS
+    // =========================================================================
+    const PROVIDERS = {
+      daka: {
+        id: "daka",
+        name: "DAKA",
+        defaultTime: "20:00",
+        cardBg: "bg-[#FDE047]",
+        cardText: "text-[#0F1E3A]",
+        subText: "text-[#422006]/80",
+        badgeBg: "bg-[#0F1E3A]/15 text-[#0F1E3A]",
+        actionBtn: "bg-[#0F1E3A] text-white hover:bg-[#172B52]",
+        filterActive: "bg-[#FDE047] text-[#0F1E3A] border-[#EAB308]",
+        dotBg: "bg-[#FDE047]",
+      },
+      balys: {
+        id: "balys",
+        name: "Balys",
+        defaultTime: "23:45",
+        cardBg: "bg-[#1E40AF]",
+        cardText: "text-white",
+        subText: "text-blue-100",
+        badgeBg: "bg-white/20 text-white",
+        actionBtn: "bg-[#0F1E3A] text-white hover:bg-[#172B52]",
+        filterActive: "bg-[#1E40AF] text-white border-[#1E3A8A]",
+        dotBg: "bg-[#1E40AF]",
+      },
+      novita: {
+        id: "novita",
+        name: "Novita",
+        defaultTime: "17:30",
+        cardBg: "bg-[#C2410C]",
+        cardText: "text-white",
+        subText: "text-orange-100",
+        badgeBg: "bg-white/20 text-white",
+        actionBtn: "bg-[#0F1E3A] text-white hover:bg-[#172B52]",
+        filterActive: "bg-[#C2410C] text-white border-[#9A3412]",
+        dotBg: "bg-[#EA580C]",
+      },
+    };
+
+    const FONT_OPTIONS = [
+      { id: "Plus Jakarta Sans", label: "Plus Jakarta Sans" },
+      { id: "Inter", label: "Inter" },
+      { id: "Nunito", label: "Nunito" },
+      { id: "DM Sans", label: "DM Sans" },
+    ];
+
+    const MONTHS_ES = [
+      "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
+      "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre",
+    ];
+    const MONTHS_SHORT_ES = [
+      "ene", "feb", "mar", "abr", "may", "jun",
+      "jul", "ago", "sep", "oct", "nov", "dic",
+    ];
+    const WEEKDAYS_SHORT_ES = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"];
+    const WEEKDAYS_FULL_ES = [
+      "Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado",
+    ];
+
+    // =========================================================================
+    // 3. ÍCONOS SVG INLINE (FUNCIONAN 100% SIN INTERNET)
+    // =========================================================================
+    const ICONS = {
+      truck: `<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"/><path d="M15 18H9"/><path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"/><circle cx="17" cy="18" r="2"/><circle cx="7" cy="18" r="2"/></svg>`,
+      share: `<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>`,
+      settings: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`,
+      lock: `<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>`,
+      logout: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>`,
+      shield: `<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>`,
+      refresh: (spin) => `<svg class="w-3 h-3 ${spin ? "animate-spin" : ""}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>`,
+      chevDown: `<svg class="w-4 h-4 opacity-80" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`,
+      chevUp: `<svg class="w-4 h-4 opacity-80" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>`,
+      chevLeft: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>`,
+      chevRight: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>`,
+      calendar: `<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>`,
+      bell: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>`,
+      alert: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>`,
+      clock: `<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>`,
+      checkCircle: `<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>`,
+      edit: `<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>`,
+      trash: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>`,
+      plus: `<svg class="w-7 h-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>`,
+      close: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`,
+      key: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg>`,
+      eye: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>`,
+      eyeOff: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>`,
+      copy: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`,
+      check: `<svg class="w-4 h-4 text-emerald-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`,
+      whatsapp: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>`,
+    };
+
+    // =========================================================================
+    // 4. UTILIDADES DE FECHA, FORMATO Y ESCAPE HTML
+    // =========================================================================
+    function esc(str) {
+      return String(str || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function toDateStr(date) {
+      const y = date.getFullYear();
+      const m = String(date.getMonth() + 1).padStart(2, "0");
+      const d = String(date.getDate()).padStart(2, "0");
+      return `${y}-${m}-${d}`;
+    }
+
+    function parseDateStr(str) {
+      const [y, m, d] = str.split("-").map(Number);
+      return new Date(y, m - 1, d);
+    }
+
+    function addDays(dateStr, delta) {
+      const dt = parseDateStr(dateStr);
+      dt.setDate(dt.getDate() + delta);
+      return toDateStr(dt);
+    }
+
+    function diffDays(fromStr, toStr) {
+      const a = parseDateStr(fromStr);
+      const b = parseDateStr(toStr);
+      return Math.round((b - a) / (1000 * 60 * 60 * 24));
+    }
+
+    function isoToDisplay(dateStr) {
+      if (!dateStr || !dateStr.includes("-")) return "";
+      const [y, m, d] = dateStr.split("-");
+      return `${d}/${m}/${y}`;
+    }
+
+    function parseDisplayDate(displayStr) {
+      const match = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(displayStr.trim());
+      if (!match) return null;
+      const day = Number(match[1]);
+      const month = Number(match[2]);
+      const year = Number(match[3]);
+      if (month < 1 || month > 12 || day < 1 || day > 31 || year < 2020 || year > 2099) {
+        return null;
+      }
+      const dt = new Date(year, month - 1, day);
+      if (dt.getFullYear() !== year || dt.getMonth() !== month - 1 || dt.getDate() !== day) {
+        return null;
+      }
+      return toDateStr(dt);
+    }
+
+    function formatMaskedDateInput(raw) {
+      const digits = raw.replace(/\D/g, "").slice(0, 8);
+      if (digits.length <= 2) return digits;
+      if (digits.length <= 4) return `${digits.slice(0, 2)}/${digits.slice(2)}`;
+      return `${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4)}`;
+    }
+
+    function formatFullSpanishDate(dateStr, todayStr) {
+      const dt = parseDateStr(dateStr);
+      const dayName = WEEKDAYS_FULL_ES[dt.getDay()];
+      const dayNum = dt.getDate();
+      const monthName = MONTHS_ES[dt.getMonth()];
+      const prefix = dateStr === todayStr ? "Hoy, " : "";
+      return `${prefix}${dayName} ${dayNum} de ${monthName}`;
+    }
+
+    function formatShortDayMonth(dateStr) {
+      const dt = parseDateStr(dateStr);
+      const dayNum = String(dt.getDate()).padStart(2, "0");
+      return `${dayNum} ${MONTHS_SHORT_ES[dt.getMonth()]}`;
+    }
+
+    function formatTime12h(time24) {
+      if (!time24 || !time24.includes(":")) return time24 || "";
+      const [hStr, mStr] = time24.split(":");
+      let h = Number(hStr);
+      const suffix = h >= 12 ? "PM" : "AM";
+      h = h % 12;
+      if (h === 0) h = 12;
+      return `${h}:${mStr} ${suffix}`;
+    }
+
+    function formatMoneyUsd(val) {
+      return `$${Number(val || 0).toLocaleString("en-US", {
+        minimumFractionDigits: 0,
+        maximumFractionDigits: 2,
+      })}`;
+    }
+
+    function formatMoneyVes(val) {
+      return `Bs. ${Number(val || 0).toLocaleString("es-VE", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      })}`;
+    }
+
+    function buildMonthGrid(year, monthIndex) {
+      const firstDay = new Date(year, monthIndex, 1);
+      const startOffset = firstDay.getDay() === 0 ? 6 : firstDay.getDay() - 1;
+      const gridStart = new Date(year, monthIndex, 1 - startOffset);
+      const cells = [];
+
+      for (let i = 0; i < 42; i++) {
+        const dt = new Date(gridStart);
+        dt.setDate(gridStart.getDate() + i);
+        cells.push({
+          dateStr: toDateStr(dt),
+          dayNumber: dt.getDate(),
+          inMonth: dt.getMonth() === monthIndex,
+        });
+      }
+
+      const lastRow = cells.slice(35);
+      if (lastRow.every((c) => !c.inMonth)) {
+        return cells.slice(0, 35);
+      }
+      return cells;
+    }
+
+    function buildContiguousRanges(sortedDates) {
+      if (!sortedDates.length) return [];
+      const ranges = [];
+      let start = sortedDates[0];
+      let prev = sortedDates[0];
+
+      for (let i = 1; i < sortedDates.length; i++) {
+        const curr = sortedDates[i];
+        if (diffDays(prev, curr) === 1) {
+          prev = curr;
+        } else {
+          ranges.push({ start, end: prev, count: diffDays(start, prev) + 1 });
+          start = curr;
+          prev = curr;
+        }
+      }
+      ranges.push({ start, end: prev, count: diffDays(start, prev) + 1 });
+      return ranges;
+    }
+
+    // =========================================================================
+    // 5. ESTADO DE LA APLICACIÓN
+    // =========================================================================
+    const todayStr = toDateStr(new Date());
+    const todayDt = parseDateStr(todayStr);
+    const currentYear = todayDt.getFullYear();
+
+    const state = {
+      // Datos sincronizados con Firestore
+      touchRateUsd: 15,
+      bcvRate: 52.0,
+      bcvUpdatedAt: "",
+      bcvManual: false,
+      historyStartStr: `${currentYear}-11-25`,
+      dakaPaidUntil: `${currentYear}-11-30`,
+      balysPaidUntil: `${currentYear}-12-13`,
+      expectedPayDate: addDays(todayStr, 3),
+      dayOverrides: {},
+      fontFamily: "Plus Jakarta Sans",
+
+      // Estado de sesión Firebase Auth
+      isAdmin: false,
+      adminEmail: "",
+      bcvLoading: false,
+
+      // Navegación UI
+      selectedDate: todayStr,
+      stripStartDate: todayStr,
+      dateInputText: isoToDisplay(todayStr),
+      dateInputError: "",
+      calendarExpanded: false,
+      calendarMonth: { year: todayDt.getFullYear(), month: todayDt.getMonth() },
+      providerFilter: "all",
+      expandedProviderCard: null,
+
+      // Toast y modales
+      toastMsg: "",
+      loginModalOpen: false,
+      loginEmail: "",
+      loginPass: "",
+      loginError: "",
+      loginBusy: false,
+      showLoginPass: false,
+
+      shareModalOpen: false,
+      copiedSummary: false,
+      settingsModalOpen: false,
+
+      payModalProvider: null,
+      payCutoffInput: todayStr,
+
+      editingFixedItem: null,
+
+      extraModalOpen: false,
+      extraProvider: "novita",
+      extraTouches: 1,
+      extraTime: "17:30",
+      extraNote: "",
+      extraMultiMode: false,
+      extraSelectedDates: [todayStr],
+      extraDateInput: isoToDisplay(todayStr),
+      extraDateError: "",
+      extraMiniMonth: { year: todayDt.getFullYear(), month: todayDt.getMonth() },
+    };
+
+    let toastTimer = null;
+    function showToast(msg) {
+      state.toastMsg = msg;
+      render();
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        state.toastMsg = "";
+        render();
+      }, 2600);
+    }
+
+    // Guardar en Firestore (solo cuando Admin está autenticado)
+    async function saveBoardToCloud() {
+      if (!state.isAdmin || !boardDocRef) return;
+      try {
+        await setDoc(
+          boardDocRef,
+          {
+            touchRateUsd: state.touchRateUsd,
+            bcvRate: state.bcvRate,
+            bcvManual: state.bcvManual,
+            bcvUpdatedAt: state.bcvUpdatedAt,
+            dakaPaidUntil: state.dakaPaidUntil,
+            balysPaidUntil: state.balysPaidUntil,
+            expectedPayDate: state.expectedPayDate,
+            dayOverrides: state.dayOverrides,
+            fontFamily: state.fontFamily,
+            updatedAt: Date.now(),
+          },
+          { merge: true }
+        );
+      } catch (err) {
+        console.error("Error guardando en Firestore:", err);
+        showToast("Guardado local; revisa conexión o reglas de Firebase.");
+      }
+    }
+
+    // =========================================================================
+    // 6. CÁLCULOS DE TOQUES, TOTALES, ESTADO DE PAGO Y RESUMEN JEFE
+    // =========================================================================
+    function getDayTouches(dateStr) {
+      const ov = state.dayOverrides[dateStr] || {};
+      const isFuture = dateStr > todayStr;
+      const items = [];
+
+      const hasDakaFixed = dateStr >= state.historyStartStr || Boolean(ov.forceDakaOn);
+      const hasBalysFixed = dateStr >= state.historyStartStr || Boolean(ov.forceBalysOn);
+
+      if (hasDakaFixed) {
+        const paid = !isFuture && dateStr <= state.dakaPaidUntil;
+        items.push({
+          id: `fixed-daka-${dateStr}`,
+          type: "fixed",
+          provider: "daka",
+          title: "DAKA (Fija)",
+          touches: 1,
+          worked: !ov.dakaOff,
+          paid,
+          projected: isFuture,
+          time: ov.dakaTime || PROVIDERS.daka.defaultTime,
+          note: ov.dakaNote || "",
+        });
+      }
+
+      if (hasBalysFixed) {
+        const paid = !isFuture && dateStr <= state.balysPaidUntil;
+        items.push({
+          id: `fixed-balys-${dateStr}`,
+          type: "fixed",
+          provider: "balys",
+          title: "Balys (Fija)",
+          touches: 1,
+          worked: !ov.balysOff,
+          paid,
+          projected: isFuture,
+          time: ov.balysTime || PROVIDERS.balys.defaultTime,
+          note: ov.balysNote || "",
+        });
+      }
+
+      if (Array.isArray(ov.extras)) {
+        ov.extras.forEach((ex) => {
+          const provInfo = PROVIDERS[ex.provider] || PROVIDERS.novita;
+          items.push({
+            id: ex.id,
+            type: "extra",
+            provider: ex.provider,
+            title: `${provInfo.name} (Extra)`,
+            touches: Math.max(1, Number(ex.touches) || 1),
+            worked: true,
+            paid: !isFuture && Boolean(ex.paid),
+            projected: isFuture,
+            time: ex.time || provInfo.defaultTime,
+            note: ex.note || "",
+          });
+        });
+      }
+
+      return items;
+    }
+
+    function computeSummary() {
+      const byProv = {
+        daka: { pendingTouches: 0, pendingUsd: 0 },
+        balys: { pendingTouches: 0, pendingUsd: 0 },
+        novita: { pendingTouches: 0, pendingUsd: 0 },
+      };
+
+      const dateSet = new Set();
+      const startDt = parseDateStr(state.historyStartStr);
+      const endDt = parseDateStr(todayStr);
+
+      for (let d = new Date(startDt); d <= endDt; d.setDate(d.getDate() + 1)) {
+        dateSet.add(toDateStr(d));
+      }
+      Object.keys(state.dayOverrides).forEach((k) => {
+        if (k <= todayStr) dateSet.add(k);
+      });
+
+      dateSet.forEach((dStr) => {
+        getDayTouches(dStr).forEach((item) => {
+          if (!item.worked || item.paid || item.projected || item.touches <= 0) return;
+          if (byProv[item.provider]) {
+            byProv[item.provider].pendingTouches += item.touches;
+          }
+        });
+      });
+
+      let totalPendingTouches = 0;
+      ["daka", "balys", "novita"].forEach((provId) => {
+        byProv[provId].pendingUsd = byProv[provId].pendingTouches * state.touchRateUsd;
+        totalPendingTouches += byProv[provId].pendingTouches;
+      });
+
+      const totalPendingUsd = totalPendingTouches * state.touchRateUsd;
+      const totalPendingVes = totalPendingUsd * state.bcvRate;
+
+      return { byProv, totalPendingTouches, totalPendingUsd, totalPendingVes };
+    }
+
+    function computePaymentStatus(summary) {
+      if (summary.totalPendingTouches === 0) {
+        return { type: "ok", label: "Al día: sin toques pendientes por cobrar." };
+      }
+      const daysDiff = diffDays(todayStr, state.expectedPayDate);
+      if (daysDiff < 0) {
+        const lateDays = Math.abs(daysDiff);
+        return {
+          type: "late",
+          label: `Pago con ${lateDays} ${lateDays === 1 ? "día" : "días"} de retraso (${isoToDisplay(
+            state.expectedPayDate
+          )})`,
+        };
+      }
+      if (daysDiff === 0) {
+        return {
+          type: "today",
+          label: `Hoy es tu fecha estimada de pago (${isoToDisplay(state.expectedPayDate)})`,
+        };
+      }
+      return {
+        type: "upcoming",
+        label: `Próximo pago estimado en ${daysDiff} ${
+          daysDiff === 1 ? "día" : "días"
+        } (${isoToDisplay(state.expectedPayDate)})`,
+      };
+    }
+
+    function getDayVisualMetrics(dateStr) {
+      const items = getDayTouches(dateStr);
+      const filtered =
+        state.providerFilter === "all"
+          ? items
+          : items.filter((it) => it.provider === state.providerFilter);
+
+      const pendingByProvider = { daka: 0, balys: 0, novita: 0 };
+      const scheduledByProvider = { daka: 0, balys: 0, novita: 0 };
+      let paidCount = 0;
+
+      filtered.forEach((item) => {
+        if (!item.worked || item.touches <= 0) return;
+        if (item.projected) {
+          if (scheduledByProvider[item.provider] !== undefined) {
+            scheduledByProvider[item.provider] += item.touches;
+          }
+          return;
+        }
+        if (item.paid) {
+          paidCount += item.touches;
+        } else if (pendingByProvider[item.provider] !== undefined) {
+          pendingByProvider[item.provider] += item.touches;
+        }
+      });
+
+      return { pendingByProvider, scheduledByProvider, paidCount };
+    }
+
+    function buildBossSummaryText(summary) {
+      const dateSet = new Set();
+      const startDt = parseDateStr(state.historyStartStr);
+      const endDt = parseDateStr(todayStr);
+
+      for (let d = new Date(startDt); d <= endDt; d.setDate(d.getDate() + 1)) {
+        dateSet.add(toDateStr(d));
+      }
+      Object.keys(state.dayOverrides).forEach((k) => {
+        if (k <= todayStr) dateSet.add(k);
+      });
+
+      const allDates = Array.from(dateSet).sort();
+      const lines = [`Relación de Toques Pendientes (${isoToDisplay(todayStr)})`, ""];
+
+      ["daka", "balys", "novita"].forEach((provId) => {
+        const stats = summary.byProv[provId];
+        if (!stats || stats.pendingTouches <= 0) return;
+
+        const prov = PROVIDERS[provId];
+        const fixedDates = [];
+        const extraEntries = [];
+
+        allDates.forEach((dStr) => {
+          getDayTouches(dStr).forEach((item) => {
+            if (
+              item.provider !== provId ||
+              !item.worked ||
+              item.paid ||
+              item.projected ||
+              item.touches <= 0
+            ) {
+              return;
+            }
+            if (item.type === "fixed") {
+              fixedDates.push(dStr);
+            } else {
+              extraEntries.push({ dateStr: dStr, touches: item.touches, note: item.note });
+            }
+          });
+        });
+
+        lines.push(
+          `*${prov.name}* — ${stats.pendingTouches} ${
+            stats.pendingTouches === 1 ? "toque" : "toques"
+          } (${formatMoneyUsd(stats.pendingUsd)})`
+        );
+
+        if (fixedDates.length > 0) {
+          buildContiguousRanges(fixedDates).forEach((r) => {
+            const rangeText =
+              r.start === r.end
+                ? `${formatShortDayMonth(r.start)} (1 toque)`
+                : `Del ${formatShortDayMonth(r.start)} al ${formatShortDayMonth(r.end)} (${
+                    r.count
+                  } ${r.count === 1 ? "toque" : "toques"})`;
+            lines.push(`• Rutas fijas: ${rangeText}`);
+          });
+        }
+
+        if (extraEntries.length > 0) {
+          extraEntries.forEach((ex) => {
+            const noteSuffix = ex.note ? ` (${ex.note})` : "";
+            lines.push(
+              `• Extra ${formatShortDayMonth(ex.dateStr)}: ${ex.touches} ${
+                ex.touches === 1 ? "toque" : "toques"
+              }${noteSuffix}`
+            );
+          });
+        }
+
+        lines.push("");
+      });
+
+      if (summary.totalPendingTouches === 0) {
+        lines.push("Sin toques pendientes por cobrar.");
+      } else {
+        lines.push(
+          `Total pendiente: ${summary.totalPendingTouches} ${
+            summary.totalPendingTouches === 1 ? "toque" : "toques"
+          }`
+        );
+        lines.push(`Monto USD: ${formatMoneyUsd(summary.totalPendingUsd)}`);
+        lines.push(`Tasa BCV: Bs. ${state.bcvRate.toFixed(2)}`);
+        lines.push(`Monto Bs.: ${formatMoneyVes(summary.totalPendingVes)}`);
+      }
+
+      return lines.join("\n").trim();
+    }
+
+    function renderTouchBadgeCircle(
+      pendingByProvider = {},
+      paidCount = 0,
+      scheduledByProvider = {},
+      isMonthView = false
+    ) {
+      const badges = [];
+      if ((pendingByProvider.daka || 0) > 0) {
+        badges.push({
+          count: pendingByProvider.daka,
+          title: `DAKA pendiente: ${pendingByProvider.daka}`,
+          cls: "bg-[#FDE047] text-[#0F1E3A]",
+        });
+      }
+      if ((pendingByProvider.balys || 0) > 0) {
+        badges.push({
+          count: pendingByProvider.balys,
+          title: `Balys pendiente: ${pendingByProvider.balys}`,
+          cls: "bg-[#1E40AF] text-white",
+        });
+      }
+      if ((pendingByProvider.novita || 0) > 0) {
+        badges.push({
+          count: pendingByProvider.novita,
+          title: `Novita pendiente: ${pendingByProvider.novita}`,
+          cls: "bg-[#EA580C] text-white",
+        });
+      }
+      if (paidCount > 0) {
+        badges.push({
+          count: paidCount,
+          title: `Pagado: ${paidCount}`,
+          cls: "bg-[#CBD5E1] text-slate-800",
+        });
+      }
+      if ((scheduledByProvider.daka || 0) > 0) {
+        badges.push({
+          count: scheduledByProvider.daka,
+          title: `DAKA programada: ${scheduledByProvider.daka}`,
+          cls: "border border-[#CA8A04] bg-[#FEF9C3] text-[#854D0E]",
+        });
+      }
+      if ((scheduledByProvider.balys || 0) > 0) {
+        badges.push({
+          count: scheduledByProvider.balys,
+          title: `Balys programada: ${scheduledByProvider.balys}`,
+          cls: "border border-[#1E40AF] bg-blue-50 text-[#1E40AF]",
+        });
+      }
+      if ((scheduledByProvider.novita || 0) > 0) {
+        badges.push({
+          count: scheduledByProvider.novita,
+          title: `Novita programada: ${scheduledByProvider.novita}`,
+          cls: "border border-[#EA580C] bg-orange-50 text-[#C2410C]",
+        });
+      }
+
+      if (!badges.length) return "";
+
+      // Los de 1 toque a la izquierda; los de 2+ a la derecha y por encima
+      badges.sort((a, b) => a.count - b.count);
+
+      const itemsHtml = badges
+        .map((b, idx) => {
+          const showNumber = b.count >= 2;
+          const sizeClass = isMonthView
+            ? showNumber
+              ? "min-w-[16px] h-[16px] px-1 text-[9px]"
+              : "w-[12px] h-[12px]"
+            : showNumber
+            ? "min-w-[19px] h-[19px] px-1 text-[10px]"
+            : "w-[14px] h-[14px]";
+          return `<span title="${esc(b.title)}" style="z-index:${
+            idx + 1
+          }" class="relative rounded-full font-extrabold inline-flex items-center justify-center leading-none shrink-0 ${sizeClass} ${
+            b.cls
+          }">${showNumber ? b.count : ""}</span>`;
+        })
+        .join("");
+
+      return `<div class="flex items-center justify-end flex-nowrap ${
+        isMonthView ? "-space-x-1.5" : "-space-x-1"
+      }">${itemsHtml}</div>`;
+    }
+
+    // =========================================================================
+    // 7. CONSULTA DE TASA BCV EN VIVO
+    // =========================================================================
+    async function fetchLiveBcvRate(silent = false) {
+      state.bcvLoading = true;
+      render();
+      try {
+        const res = await fetch("https://ve.dolarapi.com/v1/dolares/oficial");
+        if (!res.ok) throw new Error("Sin respuesta de DolarApi");
+        const data = await res.json();
+        const rateVal = Number(data?.promedio || data?.venta || data?.compra);
+        if (rateVal && !Number.isNaN(rateVal) && rateVal > 0) {
+          state.bcvRate = Number(rateVal.toFixed(2));
+          state.bcvManual = false;
+          state.bcvUpdatedAt = new Date().toLocaleTimeString("es-VE", {
+            hour: "2-digit",
+            minute: "2-digit",
+          });
+          if (state.isAdmin) saveBoardToCloud();
+          if (!silent) showToast(`Tasa BCV actualizada: Bs. ${state.bcvRate}`);
+        }
+      } catch (err) {
+        if (!silent) showToast("Sin conexión al BCV; usando última tasa.");
+      } finally {
+        state.bcvLoading = false;
+        render();
+      }
+    }
+
+    // =========================================================================
+    // 8. ACCIONES DE USUARIO Y ADMINISTRADOR
+    // =========================================================================
+    function setSelectedDate(newDate) {
+      state.selectedDate = newDate;
+      state.dateInputText = isoToDisplay(newDate);
+      state.dateInputError = "";
+      const dt = parseDateStr(newDate);
+      state.calendarMonth = { year: dt.getFullYear(), month: dt.getMonth() };
+      if (newDate < state.stripStartDate || newDate > addDays(state.stripStartDate, 4)) {
+        state.stripStartDate = newDate;
+      }
+      render();
+    }
+
+    function openExtraModal(initialDate = state.selectedDate) {
+      if (!state.isAdmin) return;
+      const dt = parseDateStr(initialDate);
+      state.extraProvider = "novita";
+      state.extraTouches = 1;
+      state.extraTime = "17:30";
+      state.extraNote = "";
+      state.extraMultiMode = false;
+      state.extraSelectedDates = [initialDate];
+      state.extraDateInput = isoToDisplay(initialDate);
+      state.extraDateError = "";
+      state.extraMiniMonth = { year: dt.getFullYear(), month: dt.getMonth() };
+      state.extraModalOpen = true;
+      render();
+    }
+
+    function toggleFixedWorked(dateStr, provider) {
+      if (!state.isAdmin) return;
+      const isPaid =
+        dateStr <= todayStr &&
+        (provider === "daka"
+          ? dateStr <= state.dakaPaidUntil
+          : dateStr <= state.balysPaidUntil);
+      if (isPaid) return;
+
+      const cur = state.dayOverrides[dateStr] || {};
+      const key = provider === "daka" ? "dakaOff" : "balysOff";
+      const forceKey = provider === "daka" ? "forceDakaOn" : "forceBalysOn";
+      const isCurrentlyActiveRange = dateStr >= state.historyStartStr;
+
+      const nextDay =
+        !isCurrentlyActiveRange && !cur[forceKey]
+          ? { ...cur, [forceKey]: true, [key]: false }
+          : { ...cur, [key]: !cur[key] };
+
+      state.dayOverrides = { ...state.dayOverrides, [dateStr]: nextDay };
+      saveBoardToCloud();
+      render();
+    }
+
+    function deleteExtraTouch(dateStr, extraId) {
+      if (!state.isAdmin) return;
+      const cur = state.dayOverrides[dateStr];
+      if (!cur || !Array.isArray(cur.extras)) return;
+      const nextExtras = cur.extras.filter((ex) => ex.id !== extraId);
+      state.dayOverrides = {
+        ...state.dayOverrides,
+        [dateStr]: { ...cur, extras: nextExtras },
+      };
+      saveBoardToCloud();
+      showToast("Toque extra eliminado");
+    }
+
+    function copyTextFallback(text) {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      try {
+        document.execCommand("copy");
+        state.copiedSummary = true;
+        showToast("Resumen copiado al portapapeles");
+        setTimeout(() => {
+          state.copiedSummary = false;
+          render();
+        }, 2000);
+      } catch (e) {
+        showToast("No se pudo copiar automáticamente");
+      }
+      document.body.removeChild(ta);
+    }
+
+    // =========================================================================
+    // 9. RENDER COMPLETO DE LA INTERFAZ
+    // =========================================================================
+    function render() {
+      const summary = computeSummary();
+      const paymentStatus = computePaymentStatus(summary);
+      const bossSummaryText = buildBossSummaryText(summary);
+      const selectedDayItems = getDayTouches(state.selectedDate);
+
+      // Tira de 5 días empezando en stripStartDate
+      const fiveDaysStrip = Array.from({ length: 5 }, (_, i) => {
+        const dateStr = addDays(state.stripStartDate, i);
+        const dt = parseDateStr(dateStr);
+        const weekdayIdx = dt.getDay() === 0 ? 6 : dt.getDay() - 1;
+        return {
+          dateStr,
+          dayNumber: dt.getDate(),
+          weekdayLabel: WEEKDAYS_SHORT_ES[weekdayIdx],
+          ...getDayVisualMetrics(dateStr),
+        };
+      });
+
+      const monthGridCells = state.calendarExpanded
+        ? buildMonthGrid(state.calendarMonth.year, state.calendarMonth.month).map((cell) => ({
+            ...cell,
+            ...getDayVisualMetrics(cell.dateStr),
+          }))
+        : [];
+
+      const appEl = document.getElementById("app");
+      appEl.style.fontFamily = `'${state.fontFamily}', system-ui, sans-serif`;
+
+      appEl.innerHTML = `
+        <div class="min-h-screen bg-[#F5F3EF] text-slate-900 pb-24">
+          ${
+            state.toastMsg
+              ? `<div class="fixed top-4 left-1/2 -translate-x-1/2 z-50 bg-[#0F1E3A] text-white text-xs sm:text-sm font-bold px-4 py-2.5 rounded-full shadow-lg flex items-center gap-2 max-w-[90vw]">
+                  <span class="text-[#FDE047] shrink-0">${ICONS.checkCircle}</span>
+                  <span class="truncate">${esc(state.toastMsg)}</span>
+                </div>`
+              : ""
+          }
+
+          <!-- ENCABEZADO -->
+          <header class="sticky top-0 z-30 bg-[#F5F3EF]/95 backdrop-blur border-b border-stone-200/80">
+            <div class="max-w-lg mx-auto px-4 py-3 flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <div class="w-10 h-10 rounded-2xl bg-[#0F1E3A] text-white flex items-center justify-center shrink-0 shadow-sm">
+                  ${ICONS.truck}
+                </div>
+                <div class="min-w-0">
+                  <h1 class="text-lg font-extrabold text-[#0F1E3A] leading-tight truncate">Mis Toques</h1>
+                  <p class="text-xs font-semibold text-slate-500 truncate">${esc(
+                    formatFullSpanishDate(todayStr, todayStr)
+                  )}</p>
+                </div>
+              </div>
+
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button type="button" data-action="open-share" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#0F1E3A] text-white text-xs font-bold shadow-sm hover:bg-[#182E58] transition">
+                  ${ICONS.share}
+                  <span>Compartir</span>
+                </button>
+
+                ${
+                  state.isAdmin
+                    ? `
+                      <button type="button" data-action="open-settings" aria-label="Ajustes" class="p-2 rounded-xl bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 transition">
+                        ${ICONS.settings}
+                      </button>
+                      <button type="button" data-action="admin-logout" aria-label="Bloquear edición" title="Bloquear edición" class="p-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 hover:bg-emerald-100 transition">
+                        ${ICONS.logout}
+                      </button>
+                    `
+                    : `
+                      <button type="button" data-action="open-login" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-slate-200 text-slate-800 text-xs font-extrabold hover:bg-slate-50 transition">
+                        <span class="text-[#1E40AF]">${ICONS.lock}</span>
+                        <span>Admin</span>
+                      </button>
+                    `
+                }
+              </div>
+            </div>
+
+            ${
+              state.isAdmin
+                ? `
+                  <div class="border-t px-4 py-1.5 bg-emerald-50 border-emerald-200">
+                    <div class="max-w-lg mx-auto flex items-center justify-between gap-2 text-[11px] font-bold">
+                      <span class="inline-flex items-center gap-1.5 text-emerald-900 truncate">
+                        <span class="text-emerald-700 shrink-0">${ICONS.shield}</span>
+                        <span class="truncate">Modo Admin activo${
+                          state.adminEmail ? ` (${esc(state.adminEmail)})` : ""
+                        }</span>
+                      </span>
+                      <button type="button" data-action="admin-logout" class="text-emerald-800 underline shrink-0">
+                        Bloquear
+                      </button>
+                    </div>
+                  </div>
+                `
+                : ""
+            }
+          </header>
+
+          <main class="max-w-lg mx-auto px-4 pt-4 space-y-4">
+            <!-- FICHA PRINCIPAL AZUL OSCURO -->
+            <section class="bg-[#0F1E3A] text-white rounded-3xl p-5 shadow-md space-y-4">
+              <div class="flex items-start justify-between gap-3">
+                <div>
+                  <p class="text-xs font-bold uppercase tracking-wider text-blue-200">Total por cobrar</p>
+                  <div class="flex items-baseline gap-2.5 mt-1">
+                    <span class="text-4xl font-black tracking-tight">${esc(
+                      formatMoneyUsd(summary.totalPendingUsd)
+                    )}</span>
+                    <span class="text-sm font-bold text-blue-200">(${summary.totalPendingTouches} ${
+        summary.totalPendingTouches === 1 ? "toque" : "toques"
+      })</span>
+                  </div>
+                  <p class="text-base font-extrabold text-[#FDE047] mt-1">${esc(
+                    formatMoneyVes(summary.totalPendingVes)
+                  )}</p>
+                </div>
+
+                <button type="button" data-action="refresh-bcv" ${
+                  state.bcvLoading ? "disabled" : ""
+                } class="shrink-0 bg-white/10 hover:bg-white/15 border border-white/15 rounded-2xl px-3 py-2 text-right transition" title="Actualizar tasa BCV">
+                  <div class="flex items-center justify-end gap-1 text-[11px] font-bold text-blue-200">
+                    ${ICONS.refresh(state.bcvLoading)}
+                    <span>BCV</span>
+                  </div>
+                  <div class="text-sm font-extrabold text-white mt-0.5">Bs. ${state.bcvRate.toFixed(
+                    2
+                  )}</div>
+                </button>
+              </div>
+
+              <!-- 3 TARJETAS VIVAS COMPACTAS Y DESPLEGABLES -->
+              <div class="space-y-2.5">
+                ${["daka", "balys", "novita"]
+                  .map((provId) => {
+                    const prov = PROVIDERS[provId];
+                    const stats = summary.byProv[provId];
+                    const isOpen = state.expandedProviderCard === provId;
+                    return `
+                      <div class="${prov.cardBg} ${prov.cardText} rounded-2xl overflow-hidden transition-all shadow-sm">
+                        <button type="button" data-action="toggle-prov-card" data-prov="${provId}" class="w-full px-4 py-3.5 flex items-center justify-between gap-2 text-left">
+                          <div class="flex items-center gap-2.5 min-w-0">
+                            <span class="text-lg font-extrabold tracking-tight">${prov.name}</span>
+                            <span class="px-2.5 py-0.5 rounded-full text-xs font-extrabold ${
+                              prov.badgeBg
+                            }">${stats.pendingTouches}</span>
+                          </div>
+                          <div class="flex items-center gap-2 shrink-0">
+                            <span class="text-xl font-black">${esc(
+                              formatMoneyUsd(stats.pendingUsd)
+                            )}</span>
+                            ${isOpen ? ICONS.chevUp : ICONS.chevDown}
+                          </div>
+                        </button>
+
+                        ${
+                          isOpen
+                            ? `
+                              <div class="px-4 pb-3.5 pt-1 border-t border-black/10 flex flex-wrap items-center justify-between gap-2">
+                                <div class="text-xs font-bold ${prov.subText}">
+                                  <div>Equivalente: ${esc(
+                                    formatMoneyVes(stats.pendingUsd * state.bcvRate)
+                                  )}</div>
+                                  ${
+                                    provId === "daka"
+                                      ? `<div>Pagado hasta: ${esc(
+                                          isoToDisplay(state.dakaPaidUntil)
+                                        )}</div>`
+                                      : ""
+                                  }
+                                  ${
+                                    provId === "balys"
+                                      ? `<div>Pagado hasta: ${esc(
+                                          isoToDisplay(state.balysPaidUntil)
+                                        )}</div>`
+                                      : ""
+                                  }
+                                  ${
+                                    provId === "novita"
+                                      ? `<div>Ruta ocasional / extra</div>`
+                                      : ""
+                                  }
+                                </div>
+                                ${
+                                  state.isAdmin
+                                    ? `<button type="button" data-action="open-pay-modal" data-prov="${provId}" class="px-3.5 py-2 rounded-xl text-xs font-extrabold transition shadow-sm ${prov.actionBtn}">Registrar pago</button>`
+                                    : ""
+                                }
+                              </div>
+                            `
+                            : ""
+                        }
+                      </div>
+                    `;
+                  })
+                  .join("")}
+              </div>
+
+              <!-- PIE DE FICHA -->
+              <div class="bg-white/10 rounded-2xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <div class="flex items-start gap-2.5">
+                  <div class="w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+                    paymentStatus.type === "late"
+                      ? "bg-red-500/30 text-red-200"
+                      : "bg-white/15 text-[#FDE047]"
+                  }">
+                    ${paymentStatus.type === "late" ? ICONS.alert : ICONS.bell}
+                  </div>
+                  <div class="text-xs font-semibold leading-snug text-blue-100">
+                    <p class="font-bold text-white">${esc(paymentStatus.label)}</p>
+                    <p class="opacity-80 mt-0.5">DAKA (8:00 PM) y Balys (11:45 PM) se suman solas cada día.</p>
+                  </div>
+                </div>
+                ${
+                  state.isAdmin
+                    ? `<button type="button" data-action="open-settings" class="self-start sm:self-center shrink-0 px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold transition">Fecha de pago</button>`
+                    : ""
+                }
+              </div>
+            </section>
+
+            <!-- CALENDARIO DE TOQUES -->
+            <section class="bg-white rounded-3xl p-4 sm:p-5 shadow-sm border border-stone-200/80 space-y-3.5">
+              <div class="flex items-start justify-between gap-2">
+                <div>
+                  <h2 class="text-lg font-extrabold text-slate-900">Calendario de Toques</h2>
+                  <p class="text-xs font-medium text-slate-500">Toca una fecha para ver rutas o añadir un extra</p>
+                </div>
+                <button type="button" data-action="toggle-calendar-mode" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold transition shrink-0">
+                  ${ICONS.calendar}
+                  <span>${state.calendarExpanded ? "Ver 5 días" : "Expandir mes"}</span>
+                  ${state.calendarExpanded ? ICONS.chevUp : ICONS.chevDown}
+                </button>
+              </div>
+
+              <!-- FILTROS DE PROVEEDOR -->
+              <div class="flex flex-wrap items-center gap-1.5">
+                <button type="button" data-action="set-filter" data-filter="all" class="px-3.5 py-1.5 rounded-full text-xs font-extrabold border transition ${
+                  state.providerFilter === "all"
+                    ? "bg-[#0F1E3A] text-white border-[#0F1E3A]"
+                    : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
+                }">Todos</button>
+                ${["daka", "balys", "novita"]
+                  .map((provId) => {
+                    const prov = PROVIDERS[provId];
+                    const active = state.providerFilter === provId;
+                    return `<button type="button" data-action="set-filter" data-filter="${provId}" class="px-3.5 py-1.5 rounded-full text-xs font-extrabold border transition ${
+                      active
+                        ? prov.filterActive
+                        : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
+                    }">${prov.name}</button>`;
+                  })
+                  .join("")}
+              </div>
+
+              <!-- LEYENDA -->
+              <div class="flex flex-wrap items-center gap-3 text-xs font-bold text-slate-600">
+                <span class="inline-flex items-center gap-1.5">
+                  <span class="flex items-center -space-x-1">
+                    <span class="w-2.5 h-2.5 rounded-full bg-[#FDE047] inline-block"></span>
+                    <span class="w-2.5 h-2.5 rounded-full bg-[#1E40AF] inline-block"></span>
+                    <span class="w-2.5 h-2.5 rounded-full bg-[#EA580C] inline-block"></span>
+                  </span>
+                  <span>Pendiente</span>
+                </span>
+                <span class="inline-flex items-center gap-1.5">
+                  <span class="w-2.5 h-2.5 rounded-full bg-[#CBD5E1] inline-block"></span>
+                  <span>Pagado</span>
+                </span>
+                <span class="inline-flex items-center gap-1.5">
+                  <span class="w-2.5 h-2.5 rounded-full border border-[#1E40AF] bg-blue-50 inline-block"></span>
+                  <span>Programado</span>
+                </span>
+              </div>
+
+              <!-- NAVEGACIÓN DEL CALENDARIO -->
+              <div class="flex items-center justify-between gap-2 pt-1">
+                <button type="button" data-action="shift-cal" data-dir="-1" class="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold transition">
+                  ${ICONS.chevLeft}
+                  <span>Ant.</span>
+                </button>
+                <span class="text-sm font-extrabold text-slate-900">
+                  ${MONTHS_ES[state.calendarMonth.month]} ${state.calendarMonth.year}
+                </span>
+                <button type="button" data-action="shift-cal" data-dir="1" class="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold transition">
+                  <span>Sig.</span>
+                  ${ICONS.chevRight}
+                </button>
+              </div>
+
+              <!-- VISTA 5 DÍAS O MES COMPLETO -->
+              ${
+                !state.calendarExpanded
+                  ? `
+                    <div class="space-y-1.5">
+                      <div class="grid grid-cols-5 gap-1.5 text-center">
+                        ${fiveDaysStrip
+                          .map(
+                            (d) => `<div class="text-[11px] font-bold uppercase ${
+                              d.dateStr === todayStr ? "text-[#1E40AF]" : "text-slate-400"
+                            }">${d.weekdayLabel}</div>`
+                          )
+                          .join("")}
+                      </div>
+                      <div class="grid grid-cols-5 gap-1.5">
+                        ${fiveDaysStrip
+                          .map((d) => {
+                            const isSelected = d.dateStr === state.selectedDate;
+                            const isToday = d.dateStr === todayStr;
+                            return `
+                              <button type="button" data-action="select-date" data-date="${
+                                d.dateStr
+                              }" class="min-w-0 min-h-[76px] p-1.5 sm:p-2 rounded-2xl border text-left transition flex flex-col justify-between gap-1.5 ${
+                              isSelected
+                                ? "bg-blue-50 border-[#0F1E3A] ring-1 ring-[#0F1E3A]"
+                                : isToday
+                                ? "bg-slate-50 border-blue-300"
+                                : "bg-white border-slate-200 hover:border-slate-300"
+                            }">
+                                <div class="flex items-center justify-between gap-0.5 w-full">
+                                  <span class="text-lg sm:text-xl font-black leading-none ${
+                                    isSelected ? "text-[#0F1E3A]" : "text-slate-900"
+                                  }">${d.dayNumber}</span>
+                                  ${
+                                    isToday
+                                      ? `<span class="px-1 py-0.5 rounded-md bg-[#1E40AF] text-white text-[9px] font-extrabold uppercase leading-none shrink-0">Hoy</span>`
+                                      : ""
+                                  }
+                                </div>
+                                <div class="w-full flex justify-end">
+                                  ${renderTouchBadgeCircle(
+                                    d.pendingByProvider,
+                                    d.paidCount,
+                                    d.scheduledByProvider,
+                                    false
+                                  )}
+                                </div>
+                              </button>
+                            `;
+                          })
+                          .join("")}
+                      </div>
+                    </div>
+                  `
+                  : `
+                    <div class="space-y-1.5">
+                      <div class="grid grid-cols-7 gap-1 text-center">
+                        ${WEEKDAYS_SHORT_ES.map(
+                          (dayLbl) =>
+                            `<div class="text-[11px] font-bold text-slate-400 uppercase">${dayLbl}</div>`
+                        ).join("")}
+                      </div>
+                      <div class="grid grid-cols-7 gap-1">
+                        ${monthGridCells
+                          .map((cell) => {
+                            if (!cell.inMonth) {
+                              return `<div class="min-h-[60px] rounded-xl bg-slate-50/70 p-1 flex items-start justify-start"><span class="text-xs font-semibold text-slate-300">${cell.dayNumber}</span></div>`;
+                            }
+                            const isSelected = cell.dateStr === state.selectedDate;
+                            const isToday = cell.dateStr === todayStr;
+                            return `
+                              <button type="button" data-action="select-date" data-date="${
+                                cell.dateStr
+                              }" class="min-w-0 min-h-[60px] p-1.5 rounded-xl border text-left transition flex flex-col justify-between gap-1 overflow-hidden ${
+                              isSelected
+                                ? "bg-blue-50 border-[#0F1E3A] ring-1 ring-[#0F1E3A]"
+                                : isToday
+                                ? "bg-slate-50 border-blue-300"
+                                : "bg-white border-slate-200 hover:border-slate-300"
+                            }">
+                                <div class="flex items-center justify-between w-full">
+                                  <span class="text-sm font-extrabold leading-none ${
+                                    isSelected ? "text-[#0F1E3A]" : "text-slate-900"
+                                  }">${cell.dayNumber}</span>
+                                  ${
+                                    isToday
+                                      ? `<span class="w-1.5 h-1.5 rounded-full bg-[#1E40AF] shrink-0"></span>`
+                                      : ""
+                                  }
+                                </div>
+                                <div class="w-full flex justify-end">
+                                  ${renderTouchBadgeCircle(
+                                    cell.pendingByProvider,
+                                    cell.paidCount,
+                                    cell.scheduledByProvider,
+                                    true
+                                  )}
+                                </div>
+                              </button>
+                            `;
+                          })
+                          .join("")}
+                      </div>
+                    </div>
+                  `
+              }
+
+              <!-- PIE DEL CALENDARIO -->
+              <div class="pt-2 border-t border-slate-100 flex flex-col gap-2.5">
+                <p class="text-xs font-semibold text-slate-600">
+                  Seleccionado:
+                  <span class="font-extrabold text-slate-900">
+                    ${esc(formatFullSpanishDate(state.selectedDate, todayStr))} (${esc(
+        isoToDisplay(state.selectedDate)
+      )})
+                  </span>
+                </p>
+                ${
+                  state.isAdmin
+                    ? `<button type="button" data-action="open-extra" class="w-full sm:w-auto self-start px-4 py-2.5 rounded-2xl bg-[#0F1E3A] hover:bg-[#19305C] text-white text-sm font-extrabold transition shadow-sm">+ Añadir toque extra</button>`
+                    : ""
+                }
+              </div>
+            </section>
+
+            <!-- RUTAS DEL DÍA -->
+            <section class="bg-white rounded-3xl p-4 sm:p-5 shadow-sm border border-stone-200/80 space-y-3.5">
+              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <div>
+                  <h2 class="text-lg font-extrabold text-slate-900">Rutas del día</h2>
+                  <p class="text-xs font-medium text-slate-500">
+                    ${esc(formatFullSpanishDate(state.selectedDate, todayStr))}${
+        state.selectedDate > todayStr ? " • Programación futura" : ""
+      }
+                  </p>
+                </div>
+
+                <div class="flex flex-col items-start sm:items-end">
+                  <div class="flex items-center gap-1.5">
+                    <button type="button" data-action="step-day" data-delta="-1" aria-label="Día anterior" class="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 transition">
+                      ${ICONS.chevLeft}
+                    </button>
+                    <input type="text" id="selected-date-input" inputmode="numeric" value="${esc(
+                      state.dateInputText
+                    )}" placeholder="DD/MM/AAAA" class="w-32 text-center px-2.5 py-2 rounded-xl border border-slate-300 text-sm font-extrabold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#1E40AF]" />
+                    <button type="button" data-action="step-day" data-delta="1" aria-label="Día siguiente" class="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 transition">
+                      ${ICONS.chevRight}
+                    </button>
+                  </div>
+                  ${
+                    state.dateInputError
+                      ? `<span class="text-[11px] font-bold text-red-600 mt-1">${esc(
+                          state.dateInputError
+                        )}</span>`
+                      : ""
+                  }
+                </div>
+              </div>
+
+              ${
+                selectedDayItems.length === 0
+                  ? `
+                    <div class="rounded-2xl bg-slate-50 border border-dashed border-slate-200 p-5 text-center space-y-2">
+                      <p class="text-sm font-bold text-slate-600">No hay rutas registradas en esta fecha.</p>
+                      ${
+                        state.isAdmin
+                          ? `<button type="button" data-action="open-extra" class="px-4 py-2 rounded-xl bg-[#0F1E3A] text-white text-xs font-extrabold">+ Añadir toque extra</button>`
+                          : ""
+                      }
+                    </div>
+                  `
+                  : `
+                    <div class="space-y-2.5">
+                      ${selectedDayItems
+                        .map((item) => {
+                          const prov = PROVIDERS[item.provider] || PROVIDERS.novita;
+                          const badgeHtml = item.paid
+                            ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-200 text-slate-700 text-[11px] font-extrabold">${ICONS.checkCircle} Pagado</span>`
+                            : item.projected && item.worked
+                            ? `<span class="px-2 py-0.5 rounded-full bg-blue-50 border border-blue-200 text-[#1E40AF] text-[11px] font-extrabold">Programado • ${item.touches} ${
+                                item.touches === 1 ? "toque" : "toques"
+                              }</span>`
+                            : !item.worked
+                            ? `<span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[11px] font-extrabold">No trabajé</span>`
+                            : `<span class="px-2 py-0.5 rounded-full bg-blue-50 text-[#0F1E3A] text-[11px] font-extrabold">${item.touches} ${
+                                item.touches === 1 ? "toque" : "toques"
+                              }</span>`;
+
+                          return `
+                            <div class="rounded-2xl border p-3.5 transition ${
+                              item.paid
+                                ? "bg-slate-50 border-slate-200 opacity-85"
+                                : !item.worked
+                                ? "bg-amber-50/50 border-amber-200"
+                                : "bg-white border-slate-200"
+                            }">
+                              <div class="flex items-start justify-between gap-2">
+                                <div class="space-y-1 min-w-0">
+                                  <div class="flex flex-wrap items-center gap-2">
+                                    <span class="w-3 h-3 rounded-full shrink-0 ${
+                                      item.paid ? "bg-[#CBD5E1]" : prov.dotBg
+                                    }"></span>
+                                    <span class="text-sm font-extrabold text-slate-900">${esc(
+                                      item.title
+                                    )}</span>
+                                    ${badgeHtml}
+                                  </div>
+                                  <div class="flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-500">
+                                    <span class="inline-flex items-center gap-1">${ICONS.clock} ${esc(
+                            formatTime12h(item.time)
+                          )}</span>
+                                    ${
+                                      item.worked
+                                        ? `<span>• ${esc(
+                                            formatMoneyUsd(item.touches * state.touchRateUsd)
+                                          )}</span>`
+                                        : ""
+                                    }
+                                  </div>
+                                  ${
+                                    item.note
+                                      ? `<p class="text-xs font-medium text-slate-600 bg-slate-50 rounded-xl px-2.5 py-1.5 mt-1">${esc(
+                                          item.note
+                                        )}</p>`
+                                      : ""
+                                  }
+                                </div>
+
+                                ${
+                                  state.isAdmin && !item.paid
+                                    ? `
+                                      <div class="flex items-center gap-1.5 shrink-0">
+                                        ${
+                                          item.type === "fixed"
+                                            ? `
+                                              <button type="button" data-action="toggle-fixed" data-prov="${
+                                                item.provider
+                                              }" class="px-2.5 py-1.5 rounded-xl text-xs font-extrabold transition ${
+                                                item.worked
+                                                  ? "bg-slate-100 hover:bg-amber-100 text-slate-700 hover:text-amber-900"
+                                                  : "bg-[#0F1E3A] text-white hover:bg-[#19305C]"
+                                              }">${
+                                                item.worked ? "No trabajé" : "Reactivar toque"
+                                              }</button>
+                                              <button type="button" data-action="open-edit-fixed" data-prov="${
+                                                item.provider
+                                              }" aria-label="Editar hora o nota" class="p-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 transition">
+                                                ${ICONS.edit}
+                                              </button>
+                                            `
+                                            : `
+                                              <button type="button" data-action="delete-extra" data-id="${esc(
+                                                item.id
+                                              )}" aria-label="Eliminar toque extra" class="p-2 rounded-xl bg-red-50 hover:bg-red-100 text-red-600 transition">
+                                                ${ICONS.trash}
+                                              </button>
+                                            `
+                                        }
+                                      </div>
+                                    `
+                                    : ""
+                                }
+                              </div>
+                            </div>
+                          `;
+                        })
+                        .join("")}
+                    </div>
+                  `
+              }
+            </section>
+          </main>
+
+          <!-- BOTÓN FLOTANTE + (SOLO ADMIN) -->
+          ${
+            state.isAdmin
+              ? `<button type="button" data-action="open-extra" aria-label="Añadir toque extra" class="fixed bottom-5 right-5 z-40 w-14 h-14 rounded-full bg-[#0F1E3A] hover:bg-[#1B3466] text-white shadow-xl flex items-center justify-center transition active:scale-95">${ICONS.plus}</button>`
+              : ""
+          }
+
+          <!-- MODAL: LOGIN ADMIN CON FIREBASE AUTH -->
+          ${
+            state.loginModalOpen
+              ? `
+                <div class="fixed inset-0 z-50 bg-slate-950/60 flex items-end sm:items-center justify-center p-0 sm:p-4">
+                  <div class="bg-white w-full sm:max-w-sm rounded-t-3xl sm:rounded-3xl p-5 space-y-4 shadow-2xl">
+                    <div class="flex items-center justify-between">
+                      <div class="flex items-center gap-2">
+                        <div class="w-9 h-9 rounded-xl bg-[#0F1E3A] text-white flex items-center justify-center">${
+                          ICONS.key
+                        }</div>
+                        <div>
+                          <h3 class="text-base font-extrabold text-slate-900">Acceso Administrador</h3>
+                          <p class="text-[11px] font-semibold text-slate-500">Inicia sesión con tu cuenta de Firebase</p>
+                        </div>
+                      </div>
+                      <button type="button" data-action="close-modals" class="p-2 rounded-full bg-slate-100 text-slate-600">${
+                        ICONS.close
+                      }</button>
+                    </div>
+
+                    <form id="login-form" class="space-y-3">
+                      <div class="space-y-1">
+                        <label class="text-xs font-extrabold text-slate-600 uppercase">Correo electrónico</label>
+                        <input type="email" id="login-email" required autocomplete="email" value="${esc(
+                          state.loginEmail
+                        )}" placeholder="tucorreo@gmail.com" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#1E40AF]" />
+                      </div>
+                      <div class="space-y-1">
+                        <label class="text-xs font-extrabold text-slate-600 uppercase">Contraseña</label>
+                        <div class="relative">
+                          <input type="${
+                            state.showLoginPass ? "text" : "password"
+                          }" id="login-pass" required autocomplete="current-password" value="${esc(
+                  state.loginPass
+                )}" placeholder="••••••" class="w-full pl-3 pr-10 py-2.5 rounded-xl border border-slate-300 text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#1E40AF]" />
+                          <button type="button" data-action="toggle-show-pass" class="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700">
+                            ${state.showLoginPass ? ICONS.eyeOff : ICONS.eye}
+                          </button>
+                        </div>
+                      </div>
+                      ${
+                        state.loginError
+                          ? `<p class="text-xs font-bold text-red-600 bg-red-50 border border-red-200 rounded-xl px-3 py-2">${esc(
+                              state.loginError
+                            )}</p>`
+                          : ""
+                      }
+                      <button type="submit" ${
+                        state.loginBusy ? "disabled" : ""
+                      } class="w-full py-3 rounded-2xl bg-[#0F1E3A] hover:bg-[#19305C] text-white text-sm font-extrabold transition shadow-md disabled:opacity-60">
+                        ${state.loginBusy ? "Verificando..." : "Desbloquear edición"}
+                      </button>
+                    </form>
+                  </div>
+                </div>
+              `
+              : ""
+          }
+
+          <!-- MODAL: AÑADIR TOQUE EXTRA -->
+          ${
+            state.isAdmin && state.extraModalOpen
+              ? `
+                <div class="fixed inset-0 z-50 bg-slate-950/60 flex items-end sm:items-center justify-center p-0 sm:p-4">
+                  <div class="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl max-h-[90vh] overflow-y-auto p-5 space-y-4 shadow-2xl">
+                    <div class="flex items-center justify-between">
+                      <h3 class="text-lg font-extrabold text-slate-900">Añadir toque extra</h3>
+                      <button type="button" data-action="close-modals" class="p-2 rounded-full bg-slate-100 text-slate-600">${
+                        ICONS.close
+                      }</button>
+                    </div>
+
+                    <form id="extra-form" class="space-y-4">
+                      <div class="space-y-1.5">
+                        <label class="text-xs font-extrabold text-slate-600 uppercase">Proveedor</label>
+                        <div class="grid grid-cols-3 gap-2">
+                          ${["novita", "daka", "balys"]
+                            .map((provId) => {
+                              const prov = PROVIDERS[provId];
+                              const active = state.extraProvider === provId;
+                              return `<button type="button" data-action="extra-set-prov" data-prov="${provId}" class="py-2.5 px-2 rounded-xl text-xs font-extrabold transition ${
+                                active
+                                  ? `${prov.cardBg} ${prov.cardText} shadow-sm`
+                                  : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                              }">${prov.name}</button>`;
+                            })
+                            .join("")}
+                        </div>
+                      </div>
+
+                      <div class="space-y-2">
+                        <div class="flex items-center justify-between gap-2">
+                          <label class="text-xs font-extrabold text-slate-600 uppercase">
+                            ${
+                              state.extraMultiMode
+                                ? `Fechas (${state.extraSelectedDates.length})`
+                                : "Fecha"
+                            }
+                          </label>
+                          <button type="button" data-action="extra-toggle-multi" class="px-2.5 py-1 rounded-full text-[11px] font-extrabold transition ${
+                            state.extraMultiMode
+                              ? "bg-[#1E40AF] text-white"
+                              : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                          }">${
+                  state.extraMultiMode ? "Varios días: Sí" : "Seleccionar varios días"
+                }</button>
+                        </div>
+
+                        <div class="flex items-center gap-1.5">
+                          <input type="text" id="extra-date-input" inputmode="numeric" value="${esc(
+                            state.extraDateInput
+                          )}" placeholder="DD/MM/AAAA" class="flex-1 px-3 py-2 rounded-xl border border-slate-300 text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#1E40AF]" />
+                          <button type="button" data-action="extra-pick-date" data-date="${todayStr}" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold">Hoy</button>
+                          <button type="button" data-action="extra-pick-date" data-date="${addDays(
+                            todayStr,
+                            -1
+                          )}" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold">Ayer</button>
+                        </div>
+                        ${
+                          state.extraDateError
+                            ? `<p class="text-[11px] font-bold text-red-600">${esc(
+                                state.extraDateError
+                              )}</p>`
+                            : ""
+                        }
+
+                        <div class="bg-slate-50 rounded-2xl p-3 border border-slate-200 space-y-2">
+                          <div class="flex items-center justify-between">
+                            <button type="button" data-action="extra-mini-shift" data-dir="-1" class="p-1 rounded-lg hover:bg-slate-200 text-slate-700">${
+                              ICONS.chevLeft
+                            }</button>
+                            <span class="text-xs font-extrabold text-slate-800">${
+                              MONTHS_ES[state.extraMiniMonth.month]
+                            } ${state.extraMiniMonth.year}</span>
+                            <button type="button" data-action="extra-mini-shift" data-dir="1" class="p-1 rounded-lg hover:bg-slate-200 text-slate-700">${
+                              ICONS.chevRight
+                            }</button>
+                          </div>
+                          <div class="grid grid-cols-7 gap-1 text-center text-[10px] font-bold text-slate-400">
+                            ${WEEKDAYS_SHORT_ES.map((d) => `<span>${d}</span>`).join("")}
+                          </div>
+                          <div class="grid grid-cols-7 gap-1">
+                            ${buildMonthGrid(
+                              state.extraMiniMonth.year,
+                              state.extraMiniMonth.month
+                            )
+                              .map((cell) => {
+                                const picked = state.extraSelectedDates.includes(cell.dateStr);
+                                return `<button type="button" data-action="extra-pick-date" data-date="${
+                                  cell.dateStr
+                                }" class="h-8 rounded-lg text-xs font-extrabold transition ${
+                                  picked
+                                    ? "bg-[#0F1E3A] text-white"
+                                    : cell.inMonth
+                                    ? "bg-white text-slate-800 hover:bg-blue-50"
+                                    : "text-slate-300"
+                                }">${cell.dayNumber}</button>`;
+                              })
+                              .join("")}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div class="grid grid-cols-2 gap-3">
+                        <div class="space-y-1">
+                          <label class="text-xs font-extrabold text-slate-600 uppercase">Cantidad de toques</label>
+                          <div class="flex items-center gap-2">
+                            <button type="button" data-action="extra-qty" data-delta="-1" class="w-10 h-10 rounded-xl bg-slate-100 font-black text-lg text-slate-800">-</button>
+                            <span class="flex-1 text-center text-lg font-black text-slate-900">${
+                              state.extraTouches
+                            }</span>
+                            <button type="button" data-action="extra-qty" data-delta="1" class="w-10 h-10 rounded-xl bg-slate-100 font-black text-lg text-slate-800">+</button>
+                          </div>
+                        </div>
+                        <div class="space-y-1">
+                          <label class="text-xs font-extrabold text-slate-600 uppercase">Hora</label>
+                          <input type="time" id="extra-time-input" value="${esc(
+                            state.extraTime
+                          )}" class="w-full h-10 px-3 rounded-xl border border-slate-300 text-sm font-bold text-slate-900" />
+                        </div>
+                      </div>
+
+                      <div class="space-y-1">
+                        <label class="text-xs font-extrabold text-slate-600 uppercase">Nota (opcional)</label>
+                        <input type="text" id="extra-note-input" value="${esc(
+                          state.extraNote
+                        )}" placeholder="Ej: Viaje extra a tienda del centro" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm font-medium text-slate-900" />
+                      </div>
+
+                      <button type="submit" class="w-full py-3 rounded-2xl bg-[#0F1E3A] hover:bg-[#19305C] text-white text-sm font-extrabold transition shadow-md">
+                        Guardar toque extra
+                      </button>
+                    </form>
+                  </div>
+                </div>
+              `
+              : ""
+          }
+
+          <!-- MODAL: EDITAR HORA Y NOTA DE RUTA FIJA -->
+          ${
+            state.isAdmin && state.editingFixedItem
+              ? `
+                <div class="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
+                  <div class="bg-white w-full max-w-sm rounded-3xl p-5 space-y-4 shadow-2xl">
+                    <div class="flex items-center justify-between">
+                      <h3 class="text-base font-extrabold text-slate-900">Editar ${esc(
+                        state.editingFixedItem.title
+                      )}</h3>
+                      <button type="button" data-action="close-modals" class="p-1.5 rounded-full bg-slate-100 text-slate-600">${
+                        ICONS.close
+                      }</button>
+                    </div>
+                    <form id="edit-fixed-form" class="space-y-3">
+                      <div class="space-y-1">
+                        <label class="text-xs font-extrabold text-slate-600 uppercase">Hora</label>
+                        <input type="time" id="edit-fixed-time" value="${esc(
+                          state.editingFixedItem.time
+                        )}" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm font-bold" />
+                      </div>
+                      <div class="space-y-1">
+                        <label class="text-xs font-extrabold text-slate-600 uppercase">Nota</label>
+                        <input type="text" id="edit-fixed-note" value="${esc(
+                          state.editingFixedItem.note
+                        )}" placeholder="Añade una nota si hace falta" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm font-medium" />
+                      </div>
+                      <button type="submit" class="w-full py-2.5 rounded-xl bg-[#0F1E3A] text-white text-sm font-extrabold">Guardar cambios</button>
+                    </form>
+                  </div>
+                </div>
+              `
+              : ""
+          }
+
+          <!-- MODAL: REGISTRAR PAGO -->
+          ${
+            state.isAdmin && state.payModalProvider
+              ? `
+                <div class="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
+                  <div class="bg-white w-full max-w-sm rounded-3xl p-5 space-y-4 shadow-2xl">
+                    <div class="flex items-center justify-between">
+                      <h3 class="text-base font-extrabold text-slate-900">Registrar pago de ${esc(
+                        PROVIDERS[state.payModalProvider]?.name
+                      )}</h3>
+                      <button type="button" data-action="close-modals" class="p-1.5 rounded-full bg-slate-100 text-slate-600">${
+                        ICONS.close
+                      }</button>
+                    </div>
+                    <form id="pay-form" class="space-y-3">
+                      <p class="text-xs font-medium text-slate-600">
+                        Los toques de <strong>${esc(
+                          PROVIDERS[state.payModalProvider]?.name
+                        )}</strong> hasta esta fecha pasarán a color gris (pagados).
+                      </p>
+                      <div class="space-y-1">
+                        <label class="text-xs font-extrabold text-slate-600 uppercase">Pagado hasta el día</label>
+                        <input type="date" id="pay-cutoff-input" value="${esc(
+                          state.payCutoffInput
+                        )}" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm font-bold" />
+                      </div>
+                      <button type="submit" class="w-full py-2.5 rounded-xl bg-[#0F1E3A] text-white text-sm font-extrabold">Confirmar pago</button>
+                    </form>
+                  </div>
+                </div>
+              `
+              : ""
+          }
+
+          <!-- MODAL: COMPARTIR CON JEFE -->
+          ${
+            state.shareModalOpen
+              ? `
+                <div class="fixed inset-0 z-50 bg-slate-950/60 flex items-end sm:items-center justify-center p-0 sm:p-4">
+                  <div class="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl max-h-[90vh] overflow-y-auto p-5 space-y-4 shadow-2xl">
+                    <div class="flex items-center justify-between">
+                      <h3 class="text-lg font-extrabold text-slate-900">Compartir con Jefe</h3>
+                      <button type="button" data-action="close-modals" class="p-2 rounded-full bg-slate-100 text-slate-600">${
+                        ICONS.close
+                      }</button>
+                    </div>
+
+                    <div class="bg-slate-50 border border-slate-200 rounded-2xl p-3.5">
+                      <p class="text-[11px] font-extrabold uppercase text-slate-500 mb-2">Resumen corto por rango</p>
+                      <pre class="whitespace-pre-wrap font-sans text-xs font-semibold text-slate-800 leading-relaxed">${esc(
+                        bossSummaryText
+                      )}</pre>
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-2.5">
+                      <button type="button" data-action="copy-summary" class="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-900 text-xs font-extrabold transition">
+                        ${state.copiedSummary ? ICONS.check : ICONS.copy}
+                        <span>${state.copiedSummary ? "Copiado" : "Copiar texto"}</span>
+                      </button>
+                      <a href="https://wa.me/?text=${encodeURIComponent(
+                        bossSummaryText
+                      )}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold transition">
+                        ${ICONS.whatsapp}
+                        <span>WhatsApp</span>
+                      </a>
+                    </div>
+
+                    <div class="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
+                      ${
+                        state.isAdmin
+                          ? `
+                            <div class="text-xs font-semibold text-slate-600">Bloquear edición antes de mostrarle el teléfono a tu jefe:</div>
+                            <button type="button" data-action="admin-logout" class="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#0F1E3A] text-white text-xs font-extrabold">
+                              ${ICONS.lock}
+                              <span>Bloquear</span>
+                            </button>
+                          `
+                          : `
+                            <div class="text-xs font-semibold text-slate-600 flex items-center gap-1.5">
+                              <span class="text-slate-400 shrink-0">${ICONS.lock}</span>
+                              <span>Edición bloqueada: tu jefe puede ver el calendario y el resumen sin modificar nada.</span>
+                            </div>
+                          `
+                      }
+                    </div>
+                  </div>
+                </div>
+              `
+              : ""
+          }
+
+          <!-- MODAL: AJUSTES -->
+          ${
+            state.isAdmin && state.settingsModalOpen
+              ? `
+                <div class="fixed inset-0 z-50 bg-slate-950/60 flex items-end sm:items-center justify-center p-0 sm:p-4">
+                  <div class="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl max-h-[90vh] overflow-y-auto p-5 space-y-4 shadow-2xl">
+                    <div class="flex items-center justify-between">
+                      <h3 class="text-lg font-extrabold text-slate-900">Ajustes</h3>
+                      <button type="button" data-action="close-modals" class="p-2 rounded-full bg-slate-100 text-slate-600">${
+                        ICONS.close
+                      }</button>
+                    </div>
+
+                    <div class="space-y-3.5">
+                      <div class="space-y-1">
+                        <label class="text-xs font-extrabold text-slate-600 uppercase">Valor de cada toque (USD)</label>
+                        <input type="number" id="set-touch-rate" min="1" step="0.5" value="${
+                          state.touchRateUsd
+                        }" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm font-bold" />
+                      </div>
+
+                      <div class="space-y-1">
+                        <div class="flex items-center justify-between">
+                          <label class="text-xs font-extrabold text-slate-600 uppercase">Tasa BCV (Bs. por $1)</label>
+                          <button type="button" data-action="refresh-bcv" class="text-xs font-extrabold text-[#1E40AF] inline-flex items-center gap-1">
+                            ${ICONS.refresh(state.bcvLoading)}
+                            Actualizar en vivo
+                          </button>
+                        </div>
+                        <input type="number" id="set-bcv-rate" min="1" step="0.01" value="${
+                          state.bcvRate
+                        }" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm font-bold" />
+                        ${
+                          state.bcvUpdatedAt && !state.bcvManual
+                            ? `<p class="text-[11px] font-semibold text-slate-500">Actualizada hoy a las ${esc(
+                                state.bcvUpdatedAt
+                              )}</p>`
+                            : ""
+                        }
+                      </div>
+
+                      <div class="space-y-1">
+                        <label class="text-xs font-extrabold text-slate-600 uppercase">Próxima fecha estimada de pago</label>
+                        <input type="date" id="set-pay-date" value="${esc(
+                          state.expectedPayDate
+                        )}" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm font-bold" />
+                      </div>
+
+                      <div class="space-y-1.5">
+                        <label class="text-xs font-extrabold text-slate-600 uppercase">Tipografía</label>
+                        <div class="grid grid-cols-2 gap-2">
+                          ${FONT_OPTIONS.map(
+                            (f) => `
+                              <button type="button" data-action="set-font" data-font="${esc(
+                                f.id
+                              )}" style="font-family:'${esc(
+                              f.id
+                            )}',sans-serif" class="py-2 px-3 rounded-xl text-xs font-bold border transition ${
+                              state.fontFamily === f.id
+                                ? "bg-[#0F1E3A] text-white border-[#0F1E3A]"
+                                : "bg-slate-50 text-slate-700 border-slate-200"
+                            }">${esc(f.label)}</button>
+                            `
+                          ).join("")}
+                        </div>
+                      </div>
+                    </div>
+
+                    <button type="button" data-action="close-modals" class="w-full py-2.5 rounded-xl bg-[#0F1E3A] text-white text-sm font-extrabold">Listo</button>
+                  </div>
+                </div>
+              `
+              : ""
+          }
+        </div>
+      `;
+
+      bindDynamicListeners(bossSummaryText);
+    }
+
+    // =========================================================================
+    // 10. EVENTOS INTERACTIVOS
+    // =========================================================================
+    function bindDynamicListeners(bossSummaryText) {
+      // Input de fecha en Rutas del día
+      const dateInput = document.getElementById("selected-date-input");
+      if (dateInput) {
+        dateInput.addEventListener("input", (e) => {
+          const masked = formatMaskedDateInput(e.target.value);
+          state.dateInputText = masked;
+          e.target.value = masked;
+          if (masked.length === 10) {
+            const parsed = parseDisplayDate(masked);
+            if (parsed) {
+              setSelectedDate(parsed);
+            } else {
+              state.dateInputError = "Fecha no válida";
+              render();
+            }
+          } else if (state.dateInputError) {
+            state.dateInputError = "";
+            render();
+          }
+        });
+      }
+
+      // Login Firebase Auth
+      const loginForm = document.getElementById("login-form");
+      if (loginForm) {
+        const emailEl = document.getElementById("login-email");
+        const passEl = document.getElementById("login-pass");
+        emailEl?.addEventListener("input", (e) => (state.loginEmail = e.target.value));
+        passEl?.addEventListener("input", (e) => (state.loginPass = e.target.value));
+
+        loginForm.addEventListener("submit", async (e) => {
+          e.preventDefault();
+          if (!auth) {
+            state.loginError = "Firebase no está inicializado.";
+            render();
+            return;
+          }
+          state.loginBusy = true;
+          state.loginError = "";
+          render();
+          try {
+            await signInWithEmailAndPassword(auth, state.loginEmail.trim(), state.loginPass);
+            state.loginModalOpen = false;
+            state.loginEmail = "";
+            state.loginPass = "";
+            showToast("Modo Administrador desbloqueado");
+          } catch (err) {
+            state.loginError = "Correo o contraseña incorrectos.";
+          } finally {
+            state.loginBusy = false;
+            render();
+          }
+        });
+      }
+
+      // Modal toque extra
+      const extraForm = document.getElementById("extra-form");
+      if (extraForm) {
+        const extraDateEl = document.getElementById("extra-date-input");
+        const extraTimeEl = document.getElementById("extra-time-input");
+        const extraNoteEl = document.getElementById("extra-note-input");
+
+        extraDateEl?.addEventListener("input", (e) => {
+          const masked = formatMaskedDateInput(e.target.value);
+          state.extraDateInput = masked;
+          e.target.value = masked;
+          if (masked.length === 10) {
+            const parsed = parseDisplayDate(masked);
+            if (parsed) {
+              state.extraDateError = "";
+              const dt = parseDateStr(parsed);
+              state.extraMiniMonth = { year: dt.getFullYear(), month: dt.getMonth() };
+              if (state.extraMultiMode) {
+                if (!state.extraSelectedDates.includes(parsed)) {
+                  state.extraSelectedDates = [...state.extraSelectedDates, parsed].sort();
+                }
+              } else {
+                state.extraSelectedDates = [parsed];
+              }
+              render();
+            } else {
+              state.extraDateError = "Fecha inválida (usa DD/MM/AAAA)";
+              render();
+            }
+          }
+        });
+
+        extraTimeEl?.addEventListener("input", (e) => (state.extraTime = e.target.value));
+        extraNoteEl?.addEventListener("input", (e) => (state.extraNote = e.target.value));
+
+        extraForm.addEventListener("submit", (e) => {
+          e.preventDefault();
+          if (!state.isAdmin || !state.extraSelectedDates.length) return;
+          const nextAll = { ...state.dayOverrides };
+          state.extraSelectedDates.forEach((dStr) => {
+            const cur = nextAll[dStr] || {};
+            const prevExtras = Array.isArray(cur.extras) ? cur.extras : [];
+            const newItem = {
+              id: `extra-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+              provider: state.extraProvider,
+              touches: Math.max(1, Number(state.extraTouches) || 1),
+              time: state.extraTime || PROVIDERS[state.extraProvider].defaultTime,
+              note: state.extraNote.trim(),
+              paid: false,
+            };
+            nextAll[dStr] = { ...cur, extras: [...prevExtras, newItem] };
+          });
+          state.dayOverrides = nextAll;
+          const lastDate = state.extraSelectedDates[state.extraSelectedDates.length - 1];
+          state.extraModalOpen = false;
+          setSelectedDate(lastDate);
+          saveBoardToCloud();
+          showToast(
+            state.extraSelectedDates.length > 1
+              ? `Toques extra añadidos en ${state.extraSelectedDates.length} fechas`
+              : "Toque extra añadido"
+          );
+        });
+      }
+
+      // Modal editar fija
+      const editFixedForm = document.getElementById("edit-fixed-form");
+      if (editFixedForm && state.editingFixedItem) {
+        const timeEl = document.getElementById("edit-fixed-time");
+        const noteEl = document.getElementById("edit-fixed-note");
+        timeEl?.addEventListener("input", (e) => (state.editingFixedItem.time = e.target.value));
+        noteEl?.addEventListener("input", (e) => (state.editingFixedItem.note = e.target.value));
+        editFixedForm.addEventListener("submit", (e) => {
+          e.preventDefault();
+          const { dateStr, provider, time, note } = state.editingFixedItem;
+          const cur = state.dayOverrides[dateStr] || {};
+          const nextDay =
+            provider === "daka"
+              ? { ...cur, dakaTime: time, dakaNote: note.trim() }
+              : { ...cur, balysTime: time, balysNote: note.trim() };
+          state.dayOverrides = { ...state.dayOverrides, [dateStr]: nextDay };
+          state.editingFixedItem = null;
+          saveBoardToCloud();
+          showToast("Hora y nota actualizadas");
+        });
+      }
+
+      // Modal registrar pago
+      const payForm = document.getElementById("pay-form");
+      if (payForm && state.payModalProvider) {
+        const cutoffEl = document.getElementById("pay-cutoff-input");
+        cutoffEl?.addEventListener("input", (e) => (state.payCutoffInput = e.target.value));
+        payForm.addEventListener("submit", (e) => {
+          e.preventDefault();
+          const prov = state.payModalProvider;
+          const cut = state.payCutoffInput;
+          if (prov === "daka") {
+            state.dakaPaidUntil = cut;
+            showToast(`DAKA pagado hasta ${isoToDisplay(cut)}`);
+          } else if (prov === "balys") {
+            state.balysPaidUntil = cut;
+            showToast(`Balys pagado hasta ${isoToDisplay(cut)}`);
+          } else if (prov === "novita") {
+            const nextAll = { ...state.dayOverrides };
+            Object.keys(nextAll).forEach((dStr) => {
+              if (dStr <= cut && Array.isArray(nextAll[dStr]?.extras)) {
+                nextAll[dStr] = {
+                  ...nextAll[dStr],
+                  extras: nextAll[dStr].extras.map((ex) =>
+                    ex.provider === "novita" ? { ...ex, paid: true } : ex
+                  ),
+                };
+              }
+            });
+            state.dayOverrides = nextAll;
+            showToast(`Novita pagado hasta ${isoToDisplay(cut)}`);
+          }
+          state.payModalProvider = null;
+          saveBoardToCloud();
+          render();
+        });
+      }
+
+      // Ajustes
+      document.getElementById("set-touch-rate")?.addEventListener("change", (e) => {
+        state.touchRateUsd = Math.max(0, Number(e.target.value));
+        saveBoardToCloud();
+        render();
+      });
+      document.getElementById("set-bcv-rate")?.addEventListener("change", (e) => {
+        state.bcvRate = Math.max(0.01, Number(e.target.value));
+        state.bcvManual = true;
+        saveBoardToCloud();
+        render();
+      });
+      document.getElementById("set-pay-date")?.addEventListener("change", (e) => {
+        state.expectedPayDate = e.target.value;
+        saveBoardToCloud();
+        render();
+      });
+
+      // Delegación de clics para botones con data-action
+      const appEl = document.getElementById("app");
+      appEl.onclick = async (e) => {
+        const btn = e.target.closest("[data-action]");
+        if (!btn) return;
+        const action = btn.dataset.action;
+
+        if (action === "open-share") {
+          state.shareModalOpen = true;
+          render();
+        } else if (action === "open-settings" && state.isAdmin) {
+          state.settingsModalOpen = true;
+          render();
+        } else if (action === "open-login") {
+          state.loginEmail = "";
+          state.loginPass = "";
+          state.loginError = "";
+          state.showLoginPass = false;
+          state.loginModalOpen = true;
+          render();
+        } else if (action === "toggle-show-pass") {
+          state.showLoginPass = !state.showLoginPass;
+          render();
+        } else if (action === "admin-logout") {
+          if (auth) await signOut(auth);
+          state.isAdmin = false;
+          state.adminEmail = "";
+          state.settingsModalOpen = false;
+          state.extraModalOpen = false;
+          state.editingFixedItem = null;
+          state.payModalProvider = null;
+          state.shareModalOpen = false;
+          showToast("Edición bloqueada");
+        } else if (action === "close-modals") {
+          state.loginModalOpen = false;
+          state.shareModalOpen = false;
+          state.settingsModalOpen = false;
+          state.extraModalOpen = false;
+          state.editingFixedItem = null;
+          state.payModalProvider = null;
+          render();
+        } else if (action === "refresh-bcv") {
+          fetchLiveBcvRate(false);
+        } else if (action === "toggle-prov-card") {
+          const prov = btn.dataset.prov;
+          state.expandedProviderCard = state.expandedProviderCard === prov ? null : prov;
+          render();
+        } else if (action === "open-pay-modal" && state.isAdmin) {
+          state.payModalProvider = btn.dataset.prov;
+          state.payCutoffInput = todayStr;
+          render();
+        } else if (action === "toggle-calendar-mode") {
+          state.calendarExpanded = !state.calendarExpanded;
+          render();
+        } else if (action === "set-filter") {
+          state.providerFilter = btn.dataset.filter;
+          render();
+        } else if (action === "shift-cal") {
+          const dir = Number(btn.dataset.dir);
+          if (!state.calendarExpanded) {
+            state.stripStartDate = addDays(state.stripStartDate, dir * 5);
+            const dt = parseDateStr(state.stripStartDate);
+            state.calendarMonth = { year: dt.getFullYear(), month: dt.getMonth() };
+          } else {
+            const dt = new Date(state.calendarMonth.year, state.calendarMonth.month + dir, 1);
+            state.calendarMonth = { year: dt.getFullYear(), month: dt.getMonth() };
+          }
+          render();
+        } else if (action === "select-date") {
+          setSelectedDate(btn.dataset.date);
+        } else if (action === "step-day") {
+          setSelectedDate(addDays(state.selectedDate, Number(btn.dataset.delta)));
+        } else if (action === "open-extra") {
+          openExtraModal(state.selectedDate);
+        } else if (action === "toggle-fixed") {
+          toggleFixedWorked(state.selectedDate, btn.dataset.prov);
+        } else if (action === "open-edit-fixed") {
+          const prov = btn.dataset.prov;
+          const items = getDayTouches(state.selectedDate);
+          const target = items.find((i) => i.type === "fixed" && i.provider === prov);
+          if (target && !target.paid) {
+            state.editingFixedItem = {
+              dateStr: state.selectedDate,
+              provider: target.provider,
+              title: target.title,
+              time: target.time,
+              note: target.note || "",
+            };
+            render();
+          }
+        } else if (action === "delete-extra") {
+          deleteExtraTouch(state.selectedDate, btn.dataset.id);
+        } else if (action === "copy-summary") {
+          copyTextFallback(bossSummaryText);
+        } else if (action === "set-font") {
+          state.fontFamily = btn.dataset.font;
+          saveBoardToCloud();
+          render();
+        } else if (action === "extra-set-prov") {
+          const prov = btn.dataset.prov;
+          state.extraProvider = prov;
+          state.extraTime = PROVIDERS[prov].defaultTime;
+          render();
+        } else if (action === "extra-toggle-multi") {
+          state.extraMultiMode = !state.extraMultiMode;
+          if (!state.extraMultiMode && state.extraSelectedDates.length > 1) {
+            state.extraSelectedDates = [state.extraSelectedDates[0]];
+          }
+          render();
+        } else if (action === "extra-pick-date") {
+          const dStr = btn.dataset.date;
+          state.extraDateError = "";
+          state.extraDateInput = isoToDisplay(dStr);
+          if (state.extraMultiMode) {
+            if (state.extraSelectedDates.includes(dStr)) {
+              if (state.extraSelectedDates.length > 1) {
+                state.extraSelectedDates = state.extraSelectedDates.filter((x) => x !== dStr);
+              }
+            } else {
+              state.extraSelectedDates = [...state.extraSelectedDates, dStr].sort();
+            }
+          } else {
+            state.extraSelectedDates = [dStr];
+          }
+          render();
+        } else if (action === "extra-mini-shift") {
+          const dir = Number(btn.dataset.dir);
+          const dt = new Date(state.extraMiniMonth.year, state.extraMiniMonth.month + dir, 1);
+          state.extraMiniMonth = { year: dt.getFullYear(), month: dt.getMonth() };
+          render();
+        } else if (action === "extra-qty") {
+          state.extraTouches = Math.max(1, state.extraTouches + Number(btn.dataset.delta));
+          render();
+        }
+      };
+    }
+
+    // =========================================================================
+    // 11. SUSCRIPCIÓN A FIREBASE AUTH Y FIRESTORE EN TIEMPO REAL
+    // =========================================================================
+    if (auth) {
+      onAuthStateChanged(auth, (user) => {
+        state.isAdmin = Boolean(user);
+        state.adminEmail = user?.email || "";
+        render();
+      });
+    }
+
+    if (boardDocRef) {
+      onSnapshot(
+        boardDocRef,
+        (snap) => {
+          if (snap.exists()) {
+            const data = snap.data();
+            if (typeof data.touchRateUsd === "number") state.touchRateUsd = data.touchRateUsd;
+            if (typeof data.bcvRate === "number" && data.bcvRate > 0) state.bcvRate = data.bcvRate;
+            if (typeof data.bcvManual === "boolean") state.bcvManual = data.bcvManual;
+            if (data.bcvUpdatedAt) state.bcvUpdatedAt = data.bcvUpdatedAt;
+            if (data.dakaPaidUntil) state.dakaPaidUntil = data.dakaPaidUntil;
+            if (data.balysPaidUntil) state.balysPaidUntil = data.balysPaidUntil;
+            if (data.expectedPayDate) state.expectedPayDate = data.expectedPayDate;
+            if (data.dayOverrides && typeof data.dayOverrides === "object") {
+              state.dayOverrides = data.dayOverrides;
+            }
+            if (data.fontFamily) state.fontFamily = data.fontFamily;
+            render();
+          }
+        },
+        (err) => {
+          console.warn("Lectura Firestore pendiente (revisa reglas):", err.message);
+        }
+      );
+    }
+
+    // Render inicial + consulta silenciosa de tasa BCV
+    render();
+    fetchLiveBcvRate(true);
+  </script>
+</body>
+</html>
