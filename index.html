@@ -336,12 +336,14 @@
       balysPaidUntil: `${currentYear}-12-13`,
       expectedPayDate: addDays(todayStr, 3),
       dayOverrides: {},
+      paymentHistory: [],
       fontFamily: "Plus Jakarta Sans",
 
       // Estado de sesión Firebase Auth
       isAdmin: false,
       adminEmail: "",
       bcvLoading: false,
+      bcvDateLabel: "",
 
       // Navegación UI
       selectedDate: todayStr,
@@ -368,6 +370,10 @@
 
       payModalProvider: null,
       payCutoffInput: todayStr,
+      payRateInput: "52.00",
+      payPaidCurrency: "ves",
+      payPaidAmount: "",
+      payNote: "",
 
       editingFixedItem: null,
 
@@ -409,6 +415,7 @@
             balysPaidUntil: state.balysPaidUntil,
             expectedPayDate: state.expectedPayDate,
             dayOverrides: state.dayOverrides,
+            paymentHistory: state.paymentHistory,
             fontFamily: state.fontFamily,
             updatedAt: Date.now(),
           },
@@ -549,6 +556,192 @@
           daysDiff === 1 ? "día" : "días"
         } (${isoToDisplay(state.expectedPayDate)})`,
       };
+    }
+
+    function computePendingForProviderUpTo(providerId, cutoffDate) {
+      if (!providerId || !cutoffDate) {
+        return {
+          fixedTouches: 0,
+          fixedUsd: 0,
+          extraTouches: 0,
+          extraUsd: 0,
+          extraDetails: [],
+          totalTouches: 0,
+          expectedUsd: 0,
+        };
+      }
+
+      const dateSet = new Set();
+      const startDt = parseDateStr(state.historyStartStr);
+      const endDt = parseDateStr(cutoffDate);
+
+      if (startDt <= endDt) {
+        for (let d = new Date(startDt); d <= endDt; d.setDate(d.getDate() + 1)) {
+          dateSet.add(toDateStr(d));
+        }
+      }
+      Object.keys(state.dayOverrides).forEach((k) => {
+        if (k <= cutoffDate) dateSet.add(k);
+      });
+
+      const sortedDates = Array.from(dateSet).sort();
+      let fixedTouches = 0;
+      let extraTouches = 0;
+      const extraDetails = [];
+
+      sortedDates.forEach((dStr) => {
+        getDayTouches(dStr).forEach((item) => {
+          if (item.provider !== providerId || !item.worked || item.paid || item.touches <= 0) {
+            return;
+          }
+          if (item.type === "fixed") {
+            fixedTouches += item.touches;
+          } else {
+            extraTouches += item.touches;
+            extraDetails.push({
+              dateStr: dStr,
+              touches: item.touches,
+              note: item.note || "",
+            });
+          }
+        });
+      });
+
+      const fixedUsd = fixedTouches * state.touchRateUsd;
+      const extraUsd = extraTouches * state.touchRateUsd;
+      const totalTouches = fixedTouches + extraTouches;
+      const expectedUsd = totalTouches * state.touchRateUsd;
+
+      return {
+        fixedTouches,
+        fixedUsd,
+        extraTouches,
+        extraUsd,
+        extraDetails,
+        totalTouches,
+        expectedUsd,
+      };
+    }
+
+    function buildPayPreviewHtml(providerId, cutoffDate, rateRaw, currency, paidRaw) {
+      const calc = computePendingForProviderUpTo(providerId, cutoffDate);
+      const parsedRate = Number(rateRaw);
+      const rate = parsedRate > 0 ? parsedRate : state.bcvRate;
+
+      const fixedVes = calc.fixedUsd * rate;
+      const extraVes = calc.extraUsd * rate;
+      const expectedVes = calc.expectedUsd * rate;
+
+      const hasPaidInput = String(paidRaw || "").trim() !== "";
+      const paidNum = hasPaidInput ? Number(paidRaw) : NaN;
+      let diffHtml = "";
+
+      if (hasPaidInput && !Number.isNaN(paidNum) && paidNum >= 0) {
+        const paidUsd = currency === "usd" ? paidNum : paidNum / rate;
+        const paidVes = currency === "ves" ? paidNum : paidNum * rate;
+        const diffUsd = paidUsd - calc.expectedUsd;
+        const diffVes = paidVes - expectedVes;
+
+        if (Math.abs(diffUsd) < 0.01) {
+          diffHtml = `
+            <div class="rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2 text-xs font-extrabold text-emerald-800 flex items-center justify-between gap-2">
+              <span>Pago exacto</span>
+              <span>$0.00 de diferencia</span>
+            </div>
+          `;
+        } else if (diffUsd > 0) {
+          diffHtml = `
+            <div class="rounded-xl bg-blue-50 border border-blue-200 px-3 py-2 text-xs font-extrabold text-[#1E40AF] space-y-0.5">
+              <div class="flex items-center justify-between gap-2">
+                <span>Por arriba de tu cálculo</span>
+                <span>+${esc(formatMoneyUsd(diffUsd))}</span>
+              </div>
+              <div class="text-[11px] font-bold opacity-85 text-right">
+                +${esc(formatMoneyVes(diffVes))} a tu favor
+              </div>
+            </div>
+          `;
+        } else {
+          diffHtml = `
+            <div class="rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-xs font-extrabold text-red-700 space-y-0.5">
+              <div class="flex items-center justify-between gap-2">
+                <span>Por debajo de tu cálculo</span>
+                <span>-${esc(formatMoneyUsd(Math.abs(diffUsd)))}</span>
+              </div>
+              <div class="text-[11px] font-bold opacity-85 text-right">
+                -${esc(formatMoneyVes(Math.abs(diffVes)))} faltante
+              </div>
+            </div>
+          `;
+        }
+      }
+
+      return `
+        <div class="rounded-2xl bg-slate-50 border border-slate-200 p-3.5 space-y-2.5">
+          <div class="flex items-center justify-between text-xs font-bold text-slate-600">
+            <span>Rutas fijas (${calc.fixedTouches} ${calc.fixedTouches === 1 ? "toque" : "toques"})</span>
+            <span class="text-right text-slate-900 font-extrabold">
+              ${esc(formatMoneyUsd(calc.fixedUsd))}
+              <span class="block text-[11px] font-semibold text-slate-500">${esc(
+                formatMoneyVes(fixedVes)
+              )}</span>
+            </span>
+          </div>
+
+          ${
+            calc.extraTouches > 0
+              ? `
+                <div class="pt-2 border-t border-slate-200/80 space-y-1">
+                  <div class="flex items-center justify-between text-xs font-bold text-orange-700">
+                    <span>Rutas extras (${calc.extraTouches} ${
+                  calc.extraTouches === 1 ? "toque" : "toques"
+                })</span>
+                    <span class="text-right font-extrabold">
+                      ${esc(formatMoneyUsd(calc.extraUsd))}
+                      <span class="block text-[11px] font-semibold text-orange-600/80">${esc(
+                        formatMoneyVes(extraVes)
+                      )}</span>
+                    </span>
+                  </div>
+                  <div class="text-[11px] font-semibold text-slate-500 space-y-0.5">
+                    ${calc.extraDetails
+                      .map(
+                        (ex) =>
+                          `<div>• ${esc(formatShortDayMonth(ex.dateStr))}: ${ex.touches} ${
+                            ex.touches === 1 ? "toque" : "toques"
+                          }${ex.note ? ` (${esc(ex.note)})` : ""}</div>`
+                      )
+                      .join("")}
+                  </div>
+                </div>
+              `
+              : `
+                <div class="pt-2 border-t border-slate-200/80 flex items-center justify-between text-xs font-semibold text-slate-400">
+                  <span>Rutas extras</span>
+                  <span>0 toques ($0)</span>
+                </div>
+              `
+          }
+
+          <div class="pt-2.5 border-t border-slate-300 flex items-center justify-between">
+            <div>
+              <div class="text-xs font-extrabold uppercase text-slate-700">Total esperado</div>
+              <div class="text-[11px] font-semibold text-slate-500">${calc.totalTouches} ${
+        calc.totalTouches === 1 ? "toque" : "toques"
+      } • Tasa Bs. ${rate.toFixed(2)}</div>
+            </div>
+            <div class="text-right">
+              <div class="text-lg font-black text-[#0F1E3A] leading-tight">${esc(
+                formatMoneyUsd(calc.expectedUsd)
+              )}</div>
+              <div class="text-xs font-extrabold text-[#1E40AF]">${esc(
+                formatMoneyVes(expectedVes)
+              )}</div>
+            </div>
+          </div>
+        </div>
+        ${diffHtml}
+      `;
     }
 
     function getDayVisualMetrics(dateStr) {
@@ -756,13 +949,17 @@
     }
 
     // =========================================================================
-    // 7. CONSULTA DE TASA BCV EN VIVO
+    // 7. CONSULTA DE TASA BCV EN VIVO (ÚLTIMA PUBLICADA POR EL BCV)
     // =========================================================================
     async function fetchLiveBcvRate(silent = false) {
       state.bcvLoading = true;
       render();
       try {
-        const res = await fetch("https://ve.dolarapi.com/v1/dolares/oficial");
+        // "/ultimo" devuelve la última tasa publicada por el BCV (incluyendo fecha valor del próximo día hábil)
+        let res = await fetch("https://ve.dolarapi.com/v1/dolares/oficial/ultimo");
+        if (!res.ok) {
+          res = await fetch("https://ve.dolarapi.com/v1/dolares/oficial");
+        }
         if (!res.ok) throw new Error("Sin respuesta de DolarApi");
         const data = await res.json();
         const rateVal = Number(data?.promedio || data?.venta || data?.compra);
@@ -773,8 +970,18 @@
             hour: "2-digit",
             minute: "2-digit",
           });
+          if (data?.fechaActualizacion) {
+            const dMatch = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(data.fechaActualizacion));
+            state.bcvDateLabel = dMatch ? `${dMatch[3]}/${dMatch[2]}/${dMatch[1]}` : "";
+          }
           if (state.isAdmin) saveBoardToCloud();
-          if (!silent) showToast(`Tasa BCV actualizada: Bs. ${state.bcvRate}`);
+          if (!silent) {
+            showToast(
+              `Tasa BCV actualizada: Bs. ${state.bcvRate}${
+                state.bcvDateLabel ? ` (${state.bcvDateLabel})` : ""
+              }`
+            );
+          }
         }
       } catch (err) {
         if (!silent) showToast("Sin conexión al BCV; usando última tasa.");
@@ -882,6 +1089,14 @@
       const paymentStatus = computePaymentStatus(summary);
       const bossSummaryText = buildBossSummaryText(summary);
       const selectedDayItems = getDayTouches(state.selectedDate);
+      const netPaymentDiffUsd = state.paymentHistory.reduce(
+        (acc, p) => acc + (Number(p.diffUsd) || 0),
+        0
+      );
+      const netPaymentDiffVes = state.paymentHistory.reduce(
+        (acc, p) => acc + (Number(p.diffVes) || 0),
+        0
+      );
 
       // Tira de 5 días empezando en stripStartDate
       const fiveDaysStrip = Array.from({ length: 5 }, (_, i) => {
@@ -1018,6 +1233,13 @@
                   <div class="text-sm font-extrabold text-white mt-0.5">Bs. ${state.bcvRate.toFixed(
                     2
                   )}</div>
+                  ${
+                    state.bcvDateLabel && !state.bcvManual
+                      ? `<div class="text-[10px] font-semibold text-blue-200/90 mt-0.5">Valor ${esc(
+                          state.bcvDateLabel
+                        )}</div>`
+                      : ""
+                  }
                 </button>
               </div>
 
@@ -1058,19 +1280,11 @@
                                       ? `<div>Pagado hasta: ${esc(
                                           isoToDisplay(state.dakaPaidUntil)
                                         )}</div>`
-                                      : ""
-                                  }
-                                  ${
-                                    provId === "balys"
+                                      : provId === "balys"
                                       ? `<div>Pagado hasta: ${esc(
                                           isoToDisplay(state.balysPaidUntil)
                                         )}</div>`
-                                      : ""
-                                  }
-                                  ${
-                                    provId === "novita"
-                                      ? `<div>Ruta ocasional / extra</div>`
-                                      : ""
+                                      : `<div>Ruta ocasional / extra</div>`
                                   }
                                 </div>
                                 ${
@@ -1088,7 +1302,7 @@
                   .join("")}
               </div>
 
-              <!-- PIE DE FICHA -->
+              <!-- PIE DE FICHA: RECORDATORIO Y FECHA ESTIMADA DE PAGO -->
               <div class="bg-white/10 rounded-2xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                 <div class="flex items-start gap-2.5">
                   <div class="w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
@@ -1118,6 +1332,7 @@
                   <h2 class="text-lg font-extrabold text-slate-900">Calendario de Toques</h2>
                   <p class="text-xs font-medium text-slate-500">Toca una fecha para ver rutas o añadir un extra</p>
                 </div>
+
                 <button type="button" data-action="toggle-calendar-mode" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold transition shrink-0">
                   ${ICONS.calendar}
                   <span>${state.calendarExpanded ? "Ver 5 días" : "Expandir mes"}</span>
@@ -1125,7 +1340,7 @@
                 </button>
               </div>
 
-              <!-- FILTROS DE PROVEEDOR -->
+              <!-- Filtros de proveedor -->
               <div class="flex flex-wrap items-center gap-1.5">
                 <button type="button" data-action="set-filter" data-filter="all" class="px-3.5 py-1.5 rounded-full text-xs font-extrabold border transition ${
                   state.providerFilter === "all"
@@ -1145,7 +1360,7 @@
                   .join("")}
               </div>
 
-              <!-- LEYENDA -->
+              <!-- Leyenda de estados -->
               <div class="flex flex-wrap items-center gap-3 text-xs font-bold text-slate-600">
                 <span class="inline-flex items-center gap-1.5">
                   <span class="flex items-center -space-x-1">
@@ -1165,7 +1380,7 @@
                 </span>
               </div>
 
-              <!-- NAVEGACIÓN DEL CALENDARIO -->
+              <!-- Controles de navegación -->
               <div class="flex items-center justify-between gap-2 pt-1">
                 <button type="button" data-action="shift-cal" data-dir="-1" class="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold transition">
                   ${ICONS.chevLeft}
@@ -1180,7 +1395,7 @@
                 </button>
               </div>
 
-              <!-- VISTA 5 DÍAS O MES COMPLETO -->
+              <!-- Vista 5 días o mes completo -->
               ${
                 !state.calendarExpanded
                   ? `
@@ -1188,12 +1403,14 @@
                       <div class="grid grid-cols-5 gap-1.5 text-center">
                         ${fiveDaysStrip
                           .map(
-                            (d) => `<div class="text-[11px] font-bold uppercase ${
-                              d.dateStr === todayStr ? "text-[#1E40AF]" : "text-slate-400"
-                            }">${d.weekdayLabel}</div>`
+                            (d) =>
+                              `<div class="text-[11px] font-bold uppercase ${
+                                d.dateStr === todayStr ? "text-[#1E40AF]" : "text-slate-400"
+                              }">${d.weekdayLabel}</div>`
                           )
                           .join("")}
                       </div>
+
                       <div class="grid grid-cols-5 gap-1.5">
                         ${fiveDaysStrip
                           .map((d) => {
@@ -1238,10 +1455,11 @@
                     <div class="space-y-1.5">
                       <div class="grid grid-cols-7 gap-1 text-center">
                         ${WEEKDAYS_SHORT_ES.map(
-                          (dayLbl) =>
-                            `<div class="text-[11px] font-bold text-slate-400 uppercase">${dayLbl}</div>`
+                          (lbl) =>
+                            `<div class="text-[11px] font-bold text-slate-400 uppercase">${lbl}</div>`
                         ).join("")}
                       </div>
+
                       <div class="grid grid-cols-7 gap-1">
                         ${monthGridCells
                           .map((cell) => {
@@ -1287,7 +1505,7 @@
                   `
               }
 
-              <!-- PIE DEL CALENDARIO -->
+              <!-- Pie del calendario -->
               <div class="pt-2 border-t border-slate-100 flex flex-col gap-2.5">
                 <p class="text-xs font-semibold text-slate-600">
                   Seleccionado:
@@ -1356,17 +1574,17 @@
                       ${selectedDayItems
                         .map((item) => {
                           const prov = PROVIDERS[item.provider] || PROVIDERS.novita;
-                          const badgeHtml = item.paid
+                          const statusBadge = item.paid
                             ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-200 text-slate-700 text-[11px] font-extrabold">${ICONS.checkCircle} Pagado</span>`
                             : item.projected && item.worked
-                            ? `<span class="px-2 py-0.5 rounded-full bg-blue-50 border border-blue-200 text-[#1E40AF] text-[11px] font-extrabold">Programado • ${item.touches} ${
-                                item.touches === 1 ? "toque" : "toques"
-                              }</span>`
+                            ? `<span class="px-2 py-0.5 rounded-full bg-blue-50 border border-blue-200 text-[#1E40AF] text-[11px] font-extrabold">Programado • ${
+                                item.touches
+                              } ${item.touches === 1 ? "toque" : "toques"}</span>`
                             : !item.worked
                             ? `<span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[11px] font-extrabold">No trabajé</span>`
-                            : `<span class="px-2 py-0.5 rounded-full bg-blue-50 text-[#0F1E3A] text-[11px] font-extrabold">${item.touches} ${
-                                item.touches === 1 ? "toque" : "toques"
-                              }</span>`;
+                            : `<span class="px-2 py-0.5 rounded-full bg-blue-50 text-[#0F1E3A] text-[11px] font-extrabold">${
+                                item.touches
+                              } ${item.touches === 1 ? "toque" : "toques"}</span>`;
 
                           return `
                             <div class="rounded-2xl border p-3.5 transition ${
@@ -1385,8 +1603,9 @@
                                     <span class="text-sm font-extrabold text-slate-900">${esc(
                                       item.title
                                     )}</span>
-                                    ${badgeHtml}
+                                    ${statusBadge}
                                   </div>
+
                                   <div class="flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-500">
                                     <span class="inline-flex items-center gap-1">${ICONS.clock} ${esc(
                             formatTime12h(item.time)
@@ -1399,6 +1618,7 @@
                                         : ""
                                     }
                                   </div>
+
                                   ${
                                     item.note
                                       ? `<p class="text-xs font-medium text-slate-600 bg-slate-50 rounded-xl px-2.5 py-1.5 mt-1">${esc(
@@ -1426,17 +1646,15 @@
                                               }</button>
                                               <button type="button" data-action="open-edit-fixed" data-prov="${
                                                 item.provider
-                                              }" aria-label="Editar hora o nota" class="p-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 transition">
-                                                ${ICONS.edit}
-                                              </button>
+                                              }" aria-label="Editar hora o nota" class="p-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 transition">${
+                                                ICONS.edit
+                                              }</button>
                                             `
-                                            : `
-                                              <button type="button" data-action="delete-extra" data-id="${esc(
+                                            : `<button type="button" data-action="delete-extra" data-id="${esc(
                                                 item.id
-                                              )}" aria-label="Eliminar toque extra" class="p-2 rounded-xl bg-red-50 hover:bg-red-100 text-red-600 transition">
-                                                ${ICONS.trash}
-                                              </button>
-                                            `
+                                              )}" aria-label="Eliminar toque extra" class="p-2 rounded-xl bg-red-50 hover:bg-red-100 text-red-600 transition">${
+                                                ICONS.trash
+                                              }</button>`
                                         }
                                       </div>
                                     `
@@ -1451,6 +1669,157 @@
                   `
               }
             </section>
+
+            <!-- PANEL ADMIN: HISTORIAL Y DIFERENCIAS DE PAGOS -->
+            ${
+              state.isAdmin
+                ? `
+                  <section class="bg-white rounded-3xl p-4 sm:p-5 shadow-sm border border-stone-200/80 space-y-3.5">
+                    <div class="flex items-start justify-between gap-2">
+                      <div>
+                        <h2 class="text-lg font-extrabold text-slate-900">Historial de Pagos</h2>
+                        <p class="text-xs font-medium text-slate-500">Solo visible para ti (Admin) • Secuencia y diferencias</p>
+                      </div>
+                      <span class="px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 text-[11px] font-extrabold shrink-0">
+                        ${state.paymentHistory.length} ${
+                    state.paymentHistory.length === 1 ? "pago" : "pagos"
+                  }
+                      </span>
+                    </div>
+
+                    ${
+                      state.paymentHistory.length > 0
+                        ? `
+                          <div class="rounded-2xl p-3.5 border ${
+                            Math.abs(netPaymentDiffUsd) < 0.01
+                              ? "bg-emerald-50 border-emerald-200 text-emerald-900"
+                              : netPaymentDiffUsd > 0
+                              ? "bg-blue-50 border-blue-200 text-[#0F1E3A]"
+                              : "bg-red-50 border-red-200 text-red-900"
+                          } flex items-center justify-between gap-2">
+                            <div>
+                              <p class="text-[11px] font-extrabold uppercase opacity-75">Diferencia acumulada</p>
+                              <p class="text-xs font-bold mt-0.5">
+                                ${
+                                  Math.abs(netPaymentDiffUsd) < 0.01
+                                    ? "Tus pagos están cuadrados"
+                                    : netPaymentDiffUsd > 0
+                                    ? "Te han pagado por arriba de tu cálculo"
+                                    : "Te han pagado por debajo de tu cálculo"
+                                }
+                              </p>
+                            </div>
+                            <div class="text-right shrink-0">
+                              <div class="text-lg font-black leading-tight">
+                                ${netPaymentDiffUsd > 0.009 ? "+" : netPaymentDiffUsd < -0.009 ? "-" : ""}${esc(
+                            formatMoneyUsd(Math.abs(netPaymentDiffUsd))
+                          )}
+                              </div>
+                              <div class="text-[11px] font-bold opacity-80">
+                                ${netPaymentDiffVes > 0.01 ? "+" : netPaymentDiffVes < -0.01 ? "-" : ""}${esc(
+                            formatMoneyVes(Math.abs(netPaymentDiffVes))
+                          )}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div class="space-y-2.5">
+                            ${state.paymentHistory
+                              .map((p) => {
+                                const prov = PROVIDERS[p.provider] || PROVIDERS.novita;
+                                const dUsd = Number(p.diffUsd) || 0;
+                                const dVes = Number(p.diffVes) || 0;
+                                const diffBadge =
+                                  Math.abs(dUsd) < 0.01
+                                    ? `<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-extrabold">Exacto</span>`
+                                    : dUsd > 0
+                                    ? `<span class="px-2 py-0.5 rounded-full bg-blue-100 text-[#1E40AF] text-[11px] font-extrabold">+${esc(
+                                        formatMoneyUsd(dUsd)
+                                      )} (${esc(formatMoneyVes(dVes))})</span>`
+                                    : `<span class="px-2 py-0.5 rounded-full bg-red-100 text-red-700 text-[11px] font-extrabold">-${esc(
+                                        formatMoneyUsd(Math.abs(dUsd))
+                                      )} (-${esc(formatMoneyVes(Math.abs(dVes)))})</span>`;
+
+                                return `
+                                  <div class="rounded-2xl border border-slate-200 p-3 space-y-2">
+                                    <div class="flex items-start justify-between gap-2">
+                                      <div class="space-y-0.5 min-w-0">
+                                        <div class="flex flex-wrap items-center gap-1.5">
+                                          <span class="w-2.5 h-2.5 rounded-full ${prov.dotBg} shrink-0"></span>
+                                          <span class="text-sm font-extrabold text-slate-900">${esc(
+                                            prov.name
+                                          )}</span>
+                                          <span class="text-[11px] font-bold text-slate-500">• Hasta ${esc(
+                                            isoToDisplay(p.cutoffDate)
+                                          )}</span>
+                                        </div>
+                                        <p class="text-[11px] font-semibold text-slate-400">
+                                          Registrado: ${esc(p.recordedAtLabel || "")} • Tasa Bs. ${Number(
+                                  p.rateUsed || 0
+                                ).toFixed(2)}
+                                        </p>
+                                      </div>
+
+                                      <button type="button" data-action="delete-payment-log" data-id="${esc(
+                                        p.id
+                                      )}" aria-label="Eliminar registro" class="p-1.5 rounded-xl bg-slate-100 hover:bg-red-50 text-slate-400 hover:text-red-600 transition shrink-0">
+                                        ${ICONS.trash}
+                                      </button>
+                                    </div>
+
+                                    <div class="grid grid-cols-2 gap-2 text-xs bg-slate-50 rounded-xl p-2.5">
+                                      <div>
+                                        <span class="text-[10px] font-bold uppercase text-slate-400 block">Esperado (${
+                                          p.fixedTouches || 0
+                                        } fijas${
+                                  p.extraTouches > 0 ? ` + ${p.extraTouches} ext.` : ""
+                                })</span>
+                                        <span class="font-extrabold text-slate-800">${esc(
+                                          formatMoneyUsd(p.expectedUsd)
+                                        )}</span>
+                                        <span class="block text-[11px] font-semibold text-slate-500">${esc(
+                                          formatMoneyVes(p.expectedVes)
+                                        )}</span>
+                                      </div>
+                                      <div class="text-right">
+                                        <span class="text-[10px] font-bold uppercase text-slate-400 block">Pagado real</span>
+                                        <span class="font-extrabold text-[#0F1E3A]">${esc(
+                                          formatMoneyUsd(p.paidUsd)
+                                        )}</span>
+                                        <span class="block text-[11px] font-semibold text-slate-500">${esc(
+                                          formatMoneyVes(p.paidVes)
+                                        )}</span>
+                                      </div>
+                                    </div>
+
+                                    <div class="flex flex-wrap items-center justify-between gap-2">
+                                      ${diffBadge}
+                                      ${
+                                        p.note
+                                          ? `<span class="text-[11px] font-semibold text-slate-500 truncate max-w-[200px]">${esc(
+                                              p.note
+                                            )}</span>`
+                                          : ""
+                                      }
+                                    </div>
+                                  </div>
+                                `;
+                              })
+                              .join("")}
+                          </div>
+                        `
+                        : `
+                          <div class="rounded-2xl bg-slate-50 border border-dashed border-slate-200 p-4 text-center">
+                            <p class="text-xs font-bold text-slate-500">
+                              Aún no hay pagos registrados. Cuando registres un pago en DAKA, Balys o Novita, aquí verás la secuencia y si estuvo por arriba o por debajo de tu cálculo.
+                            </p>
+                          </div>
+                        `
+                    }
+                  </section>
+                `
+                : ""
+            }
           </main>
 
           <!-- BOTÓN FLOTANTE + (SOLO ADMIN) -->
@@ -1699,29 +2068,90 @@
           ${
             state.isAdmin && state.payModalProvider
               ? `
-                <div data-backdrop="close" class="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
-                  <div class="bg-white w-full max-w-sm rounded-3xl max-h-[85dvh] flex flex-col overflow-hidden shadow-2xl">
-                    <div class="flex items-center justify-between px-5 py-4 border-b border-slate-100 shrink-0 bg-white">
-                      <h3 class="text-base font-extrabold text-slate-900">Registrar pago de ${esc(
-                        PROVIDERS[state.payModalProvider]?.name
-                      )}</h3>
-                      <button type="button" data-action="close-modals" aria-label="Cerrar" class="p-2 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700">${
+                <div data-backdrop="close" class="fixed inset-0 z-50 bg-slate-950/60 flex items-end sm:items-center justify-center p-2 sm:p-4">
+                  <div class="bg-white w-full sm:max-w-md rounded-3xl max-h-[85dvh] flex flex-col overflow-hidden shadow-2xl">
+                    <div class="flex items-center justify-between px-5 py-3.5 border-b border-slate-100 shrink-0 bg-white">
+                      <div>
+                        <h3 class="text-base font-extrabold text-slate-900">Registrar pago de ${esc(
+                          PROVIDERS[state.payModalProvider]?.name
+                        )}</h3>
+                        <p class="text-[11px] font-semibold text-slate-500">Verifica el cálculo antes de confirmar</p>
+                      </div>
+                      <button type="button" data-action="close-modals" aria-label="Cerrar" class="p-2.5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700">${
                         ICONS.close
                       }</button>
                     </div>
-                    <form id="pay-form" class="overflow-y-auto flex-1 px-5 py-4 space-y-3">
-                      <p class="text-xs font-medium text-slate-600">
-                        Los toques de <strong>${esc(
-                          PROVIDERS[state.payModalProvider]?.name
-                        )}</strong> hasta esta fecha pasarán a color gris (pagados).
-                      </p>
-                      <div class="space-y-1">
-                        <label class="text-xs font-extrabold text-slate-600 uppercase">Pagado hasta el día</label>
-                        <input type="date" id="pay-cutoff-input" value="${esc(
-                          state.payCutoffInput
-                        )}" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm font-bold" />
+                    <form id="pay-form" class="overflow-y-auto flex-1 px-5 py-4 space-y-3.5">
+                      <div class="grid grid-cols-2 gap-2.5">
+                        <div class="space-y-1">
+                          <label class="text-[11px] font-extrabold text-slate-600 uppercase">Pagado hasta el día</label>
+                          <input type="date" id="pay-cutoff-input" value="${esc(
+                            state.payCutoffInput
+                          )}" class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-900" />
+                        </div>
+                        <div class="space-y-1">
+                          <label class="text-[11px] font-extrabold text-slate-600 uppercase">Tasa Bs. / $</label>
+                          <input type="number" id="pay-rate-input" step="0.01" min="0.01" value="${esc(
+                            state.payRateInput
+                          )}" class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-900" />
+                        </div>
                       </div>
-                      <button type="submit" class="w-full py-2.5 rounded-xl bg-[#0F1E3A] text-white text-sm font-extrabold">Confirmar pago</button>
+
+                      <!-- Desglose en vivo: Fijas + Extras + Total + Diferencia -->
+                      <div id="pay-live-preview" class="space-y-2.5">
+                        ${buildPayPreviewHtml(
+                          state.payModalProvider,
+                          state.payCutoffInput,
+                          state.payRateInput,
+                          state.payPaidCurrency,
+                          state.payPaidAmount
+                        )}
+                      </div>
+
+                      <!-- Monto real recibido -->
+                      <div class="space-y-1.5 pt-1 border-t border-slate-100">
+                        <div class="flex items-center justify-between gap-2">
+                          <label class="text-[11px] font-extrabold text-slate-600 uppercase">¿Cuánto te pagó realmente?</label>
+                          <button type="button" data-action="pay-fill-exact" class="text-[11px] font-extrabold text-[#1E40AF] hover:underline">
+                            Usar monto exacto
+                          </button>
+                        </div>
+
+                        <div class="flex items-center gap-2">
+                          <div class="inline-flex rounded-xl bg-slate-100 p-1 shrink-0">
+                            <button type="button" data-action="pay-set-currency" data-currency="ves" class="px-2.5 py-1.5 rounded-lg text-xs font-extrabold transition ${
+                              state.payPaidCurrency === "ves"
+                                ? "bg-[#0F1E3A] text-white shadow-xs"
+                                : "text-slate-600"
+                            }">Bs.</button>
+                            <button type="button" data-action="pay-set-currency" data-currency="usd" class="px-2.5 py-1.5 rounded-lg text-xs font-extrabold transition ${
+                              state.payPaidCurrency === "usd"
+                                ? "bg-[#0F1E3A] text-white shadow-xs"
+                                : "text-slate-600"
+                            }">USD</button>
+                          </div>
+
+                          <input type="number" id="pay-paid-amount" step="0.01" min="0" value="${esc(
+                            state.payPaidAmount
+                          )}" placeholder="${
+                  state.payPaidCurrency === "ves" ? "Ej: 45000.00" : "Ej: 150.00"
+                }" class="flex-1 min-w-0 px-3 py-2 rounded-xl border border-slate-300 text-sm font-extrabold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#1E40AF]" />
+                        </div>
+                        <p class="text-[11px] font-medium text-slate-400">
+                          Si lo dejas vacío, se registrará como pago exacto.
+                        </p>
+                      </div>
+
+                      <div class="space-y-1">
+                        <label class="text-[11px] font-extrabold text-slate-600 uppercase">Nota (opcional)</label>
+                        <input type="text" id="pay-note-input" value="${esc(
+                          state.payNote
+                        )}" placeholder="Ej: Pago móvil Banesco, efectivo..." class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-900" />
+                      </div>
+
+                      <button type="submit" class="w-full py-3 rounded-2xl bg-[#0F1E3A] hover:bg-[#19305C] text-white text-sm font-extrabold transition shadow-md">
+                        Confirmar y registrar pago
+                      </button>
                     </form>
                   </div>
                 </div>
@@ -1859,81 +2289,6 @@
 
                       <button type="button" data-action="close-modals" class="w-full py-2.5 rounded-xl bg-[#0F1E3A] text-white text-sm font-extrabold">Listo</button>
                     </div>
-                  </div>
-                </div>
-              `
-              : ""
-          }
-
-          <!-- MODAL: AJUSTES -->
-          ${
-            state.isAdmin && state.settingsModalOpen
-              ? `
-                <div class="fixed inset-0 z-50 bg-slate-950/60 flex items-end sm:items-center justify-center p-0 sm:p-4">
-                  <div class="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl max-h-[90vh] overflow-y-auto p-5 space-y-4 shadow-2xl">
-                    <div class="flex items-center justify-between">
-                      <h3 class="text-lg font-extrabold text-slate-900">Ajustes</h3>
-                      <button type="button" data-action="close-modals" class="p-2 rounded-full bg-slate-100 text-slate-600">${
-                        ICONS.close
-                      }</button>
-                    </div>
-
-                    <div class="space-y-3.5">
-                      <div class="space-y-1">
-                        <label class="text-xs font-extrabold text-slate-600 uppercase">Valor de cada toque (USD)</label>
-                        <input type="number" id="set-touch-rate" min="1" step="0.5" value="${
-                          state.touchRateUsd
-                        }" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm font-bold" />
-                      </div>
-
-                      <div class="space-y-1">
-                        <div class="flex items-center justify-between">
-                          <label class="text-xs font-extrabold text-slate-600 uppercase">Tasa BCV (Bs. por $1)</label>
-                          <button type="button" data-action="refresh-bcv" class="text-xs font-extrabold text-[#1E40AF] inline-flex items-center gap-1">
-                            ${ICONS.refresh(state.bcvLoading)}
-                            Actualizar en vivo
-                          </button>
-                        </div>
-                        <input type="number" id="set-bcv-rate" min="1" step="0.01" value="${
-                          state.bcvRate
-                        }" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm font-bold" />
-                        ${
-                          state.bcvUpdatedAt && !state.bcvManual
-                            ? `<p class="text-[11px] font-semibold text-slate-500">Actualizada hoy a las ${esc(
-                                state.bcvUpdatedAt
-                              )}</p>`
-                            : ""
-                        }
-                      </div>
-
-                      <div class="space-y-1">
-                        <label class="text-xs font-extrabold text-slate-600 uppercase">Próxima fecha estimada de pago</label>
-                        <input type="date" id="set-pay-date" value="${esc(
-                          state.expectedPayDate
-                        )}" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm font-bold" />
-                      </div>
-
-                      <div class="space-y-1.5">
-                        <label class="text-xs font-extrabold text-slate-600 uppercase">Tipografía</label>
-                        <div class="grid grid-cols-2 gap-2">
-                          ${FONT_OPTIONS.map(
-                            (f) => `
-                              <button type="button" data-action="set-font" data-font="${esc(
-                                f.id
-                              )}" style="font-family:'${esc(
-                              f.id
-                            )}',sans-serif" class="py-2 px-3 rounded-xl text-xs font-bold border transition ${
-                              state.fontFamily === f.id
-                                ? "bg-[#0F1E3A] text-white border-[#0F1E3A]"
-                                : "bg-slate-50 text-slate-700 border-slate-200"
-                            }">${esc(f.label)}</button>
-                            `
-                          ).join("")}
-                        </div>
-                      </div>
-                    </div>
-
-                    <button type="button" data-action="close-modals" class="w-full py-2.5 rounded-xl bg-[#0F1E3A] text-white text-sm font-extrabold">Listo</button>
                   </div>
                 </div>
               `
@@ -2095,35 +2450,119 @@
       const payForm = document.getElementById("pay-form");
       if (payForm && state.payModalProvider) {
         const cutoffEl = document.getElementById("pay-cutoff-input");
-        cutoffEl?.addEventListener("input", (e) => (state.payCutoffInput = e.target.value));
+        const rateEl = document.getElementById("pay-rate-input");
+        const paidEl = document.getElementById("pay-paid-amount");
+        const noteEl = document.getElementById("pay-note-input");
+        const previewEl = document.getElementById("pay-live-preview");
+
+        const refreshPayPreview = () => {
+          if (!previewEl) return;
+          previewEl.innerHTML = buildPayPreviewHtml(
+            state.payModalProvider,
+            state.payCutoffInput,
+            state.payRateInput,
+            state.payPaidCurrency,
+            state.payPaidAmount
+          );
+        };
+
+        cutoffEl?.addEventListener("change", (e) => {
+          state.payCutoffInput = e.target.value;
+          refreshPayPreview();
+        });
+        rateEl?.addEventListener("input", (e) => {
+          state.payRateInput = e.target.value;
+          refreshPayPreview();
+        });
+        paidEl?.addEventListener("input", (e) => {
+          state.payPaidAmount = e.target.value;
+          refreshPayPreview();
+        });
+        noteEl?.addEventListener("input", (e) => {
+          state.payNote = e.target.value;
+        });
+
         payForm.addEventListener("submit", (e) => {
           e.preventDefault();
           const prov = state.payModalProvider;
           const cut = state.payCutoffInput;
+          const parsedRate = Number(state.payRateInput);
+          const rateUsed = parsedRate > 0 ? parsedRate : state.bcvRate;
+
+          const calc = computePendingForProviderUpTo(prov, cut);
+          const expectedUsd = calc.expectedUsd;
+          const expectedVes = expectedUsd * rateUsed;
+
+          const hasPaid = String(state.payPaidAmount || "").trim() !== "";
+          const rawPaidNum = hasPaid ? Number(state.payPaidAmount) : NaN;
+          let paidUsd = expectedUsd;
+          let paidVes = expectedVes;
+
+          if (hasPaid && !Number.isNaN(rawPaidNum) && rawPaidNum >= 0) {
+            if (state.payPaidCurrency === "usd") {
+              paidUsd = rawPaidNum;
+              paidVes = rawPaidNum * rateUsed;
+            } else {
+              paidVes = rawPaidNum;
+              paidUsd = rawPaidNum / rateUsed;
+            }
+          }
+
+          const diffUsd = Number((paidUsd - expectedUsd).toFixed(2));
+          const diffVes = Number((paidVes - expectedVes).toFixed(2));
+
+          // Marcar fijas (si aplica) y extras del proveedor hasta la fecha de corte como pagadas
           if (prov === "daka") {
             state.dakaPaidUntil = cut;
-            showToast(`DAKA pagado hasta ${isoToDisplay(cut)}`);
           } else if (prov === "balys") {
             state.balysPaidUntil = cut;
-            showToast(`Balys pagado hasta ${isoToDisplay(cut)}`);
-          } else if (prov === "novita") {
-            const nextAll = { ...state.dayOverrides };
-            Object.keys(nextAll).forEach((dStr) => {
-              if (dStr <= cut && Array.isArray(nextAll[dStr]?.extras)) {
-                nextAll[dStr] = {
-                  ...nextAll[dStr],
-                  extras: nextAll[dStr].extras.map((ex) =>
-                    ex.provider === "novita" ? { ...ex, paid: true } : ex
-                  ),
-                };
-              }
-            });
-            state.dayOverrides = nextAll;
-            showToast(`Novita pagado hasta ${isoToDisplay(cut)}`);
           }
+
+          const nextAll = { ...state.dayOverrides };
+          Object.keys(nextAll).forEach((dStr) => {
+            if (dStr <= cut && Array.isArray(nextAll[dStr]?.extras)) {
+              nextAll[dStr] = {
+                ...nextAll[dStr],
+                extras: nextAll[dStr].extras.map((ex) =>
+                  ex.provider === prov ? { ...ex, paid: true } : ex
+                ),
+              };
+            }
+          });
+          state.dayOverrides = nextAll;
+
+          // Guardar registro en el historial de pagos (Admin)
+          const now = new Date();
+          const recordedAtLabel = `${isoToDisplay(toDateStr(now))} ${now.toLocaleTimeString(
+            "es-VE",
+            { hour: "2-digit", minute: "2-digit" }
+          )}`;
+          const newLog = {
+            id: `pay-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            recordedAt: Date.now(),
+            recordedAtLabel,
+            provider: prov,
+            cutoffDate: cut,
+            fixedTouches: calc.fixedTouches,
+            extraTouches: calc.extraTouches,
+            totalTouches: calc.totalTouches,
+            expectedUsd: Number(expectedUsd.toFixed(2)),
+            expectedVes: Number(expectedVes.toFixed(2)),
+            rateUsed: Number(rateUsed.toFixed(2)),
+            paidCurrency: state.payPaidCurrency,
+            paidUsd: Number(paidUsd.toFixed(2)),
+            paidVes: Number(paidVes.toFixed(2)),
+            diffUsd,
+            diffVes,
+            note: (state.payNote || "").trim(),
+          };
+          state.paymentHistory = [newLog, ...state.paymentHistory];
+
           state.payModalProvider = null;
           saveBoardToCloud();
-          render();
+          showToast(
+            `${PROVIDERS[prov]?.name} pagado hasta ${isoToDisplay(cut)}`
+          );
         });
       }
 
@@ -2205,7 +2644,31 @@
         } else if (action === "open-pay-modal" && state.isAdmin) {
           state.payModalProvider = btn.dataset.prov;
           state.payCutoffInput = todayStr;
+          state.payRateInput = state.bcvRate.toFixed(2);
+          state.payPaidCurrency = "ves";
+          state.payPaidAmount = "";
+          state.payNote = "";
           render();
+        } else if (action === "pay-set-currency" && state.isAdmin) {
+          state.payPaidCurrency = btn.dataset.currency;
+          render();
+        } else if (action === "pay-fill-exact" && state.isAdmin) {
+          const calc = computePendingForProviderUpTo(
+            state.payModalProvider,
+            state.payCutoffInput
+          );
+          const parsedRate = Number(state.payRateInput);
+          const rateUsed = parsedRate > 0 ? parsedRate : state.bcvRate;
+          state.payPaidAmount =
+            state.payPaidCurrency === "usd"
+              ? calc.expectedUsd.toFixed(2)
+              : (calc.expectedUsd * rateUsed).toFixed(2);
+          render();
+        } else if (action === "delete-payment-log" && state.isAdmin) {
+          const id = btn.dataset.id;
+          state.paymentHistory = state.paymentHistory.filter((p) => p.id !== id);
+          saveBoardToCloud();
+          showToast("Registro de pago eliminado");
         } else if (action === "toggle-calendar-mode") {
           state.calendarExpanded = !state.calendarExpanded;
           render();
@@ -2318,6 +2781,9 @@
             if (data.expectedPayDate) state.expectedPayDate = data.expectedPayDate;
             if (data.dayOverrides && typeof data.dayOverrides === "object") {
               state.dayOverrides = data.dayOverrides;
+            }
+            if (Array.isArray(data.paymentHistory)) {
+              state.paymentHistory = data.paymentHistory;
             }
             if (data.fontFamily) state.fontFamily = data.fontFamily;
             render();
