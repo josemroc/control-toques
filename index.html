@@ -317,6 +317,22 @@
       return ranges;
     }
 
+    function parseSpanishFechaValor(raw) {
+      const str = String(raw || "").trim();
+      const isoMatch = /^(\d{4})-(\d{2})-(\d{2})/.exec(str);
+      if (isoMatch) return `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}`;
+      const monthsMap = {
+        enero: "01", febrero: "02", marzo: "03", abril: "04", mayo: "05", junio: "06",
+        julio: "07", agosto: "08", septiembre: "09", octubre: "10", noviembre: "11", diciembre: "12",
+      };
+      const lower = str.toLowerCase();
+      const m = /(\d{1,2})\s+(?:de\s+)?([a-záéíóú]+)\s+(?:de\s+)?(\d{4})/.exec(lower);
+      if (m && monthsMap[m[2]]) {
+        return `${m[3]}-${monthsMap[m[2]]}-${String(m[1]).padStart(2, "0")}`;
+      }
+      return "";
+    }
+
     // =========================================================================
     // 5. ESTADO DE LA APLICACIÓN
     // =========================================================================
@@ -416,6 +432,7 @@
             bcvRate: state.bcvRate,
             bcvManual: state.bcvManual,
             bcvUpdatedAt: state.bcvUpdatedAt,
+            bcvDateLabel: state.bcvDateLabel,
             dakaPaidUntil: state.dakaPaidUntil,
             balysPaidUntil: state.balysPaidUntil,
             expectedPayDate: state.expectedPayDate,
@@ -594,7 +611,6 @@
         };
       }
 
-      // Si estamos editando un pago existente, calculamos el rango entre el pago anterior y la nueva fecha
       let prevCutoffForEdit = "";
       if (editingId) {
         const otherCutoffs = state.paymentHistory
@@ -1045,38 +1061,97 @@
     }
 
     // =========================================================================
-    // 7. CONSULTA DE TASA BCV EN VIVO (ÚLTIMA PUBLICADA)
+    // 7. CONSULTA DE TASA BCV EN VIVO (MÚLTIPLES FUENTES + FECHA VALOR)
     // =========================================================================
     async function fetchLiveBcvRate(silent = false) {
       state.bcvLoading = true;
       render();
-      try {
-        let res = await fetch("https://ve.dolarapi.com/v1/dolares/oficial/ultimo");
-        if (!res.ok) {
-          res = await fetch("https://ve.dolarapi.com/v1/dolares/oficial");
-        }
-        if (!res.ok) throw new Error("Sin respuesta de DolarApi");
-        const data = await res.json();
-        const rateVal = Number(data?.promedio || data?.venta || data?.compra);
-        if (rateVal && !Number.isNaN(rateVal) && rateVal > 0) {
-          state.bcvRate = Number(rateVal.toFixed(2));
-          state.bcvManual = false;
-          state.bcvUpdatedAt = new Date().toLocaleTimeString("es-VE", {
-            hour: "2-digit",
-            minute: "2-digit",
+
+      const sources = [
+        // 1. BCV Today (lee directamente bcv.org.ve cada 30 min con Fecha Valor oficial)
+        async () => {
+          const res = await fetch(`https://bcv.today/api/v1/rate.json?t=${Date.now()}`, {
+            cache: "no-store",
           });
-          if (data?.fechaActualizacion) {
-            const dMatch = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(data.fechaActualizacion));
-            state.bcvDateLabel = dMatch ? `${dMatch[3]}/${dMatch[2]}/${dMatch[1]}` : "";
+          if (!res.ok) throw new Error("bcv.today no disponible");
+          const data = await res.json();
+          const rate = Number(data?.USD);
+          if (!rate || Number.isNaN(rate) || rate <= 0) throw new Error("Tasa inválida");
+          return {
+            rate,
+            effectiveDate: parseSpanishFechaValor(data?.effective_date || data?.date),
+            priority: 3,
+          };
+        },
+        // 2. Espejo CDN de bcv.today en jsDelivr
+        async () => {
+          const res = await fetch(
+            `https://cdn.jsdelivr.net/gh/grupoclip/bcv-api/site/api/v1/rate.json?t=${Date.now()}`,
+            { cache: "no-store" }
+          );
+          if (!res.ok) throw new Error("CDN bcv.today no disponible");
+          const data = await res.json();
+          const rate = Number(data?.USD);
+          if (!rate || Number.isNaN(rate) || rate <= 0) throw new Error("Tasa inválida");
+          return {
+            rate,
+            effectiveDate: parseSpanishFechaValor(data?.effective_date || data?.date),
+            priority: 2,
+          };
+        },
+        // 3. Respaldo DolarApi oficial último
+        async () => {
+          let res = await fetch(`https://ve.dolarapi.com/v1/dolares/oficial/ultimo?t=${Date.now()}`, {
+            cache: "no-store",
+          });
+          if (!res.ok) {
+            res = await fetch(`https://ve.dolarapi.com/v1/dolares/oficial?t=${Date.now()}`, {
+              cache: "no-store",
+            });
           }
-          if (state.isAdmin) saveBoardToCloud();
-          if (!silent) {
-            showToast(
-              `Tasa BCV actualizada: Bs. ${state.bcvRate}${
-                state.bcvDateLabel ? ` (${state.bcvDateLabel})` : ""
-              }`
-            );
-          }
+          if (!res.ok) throw new Error("DolarApi no disponible");
+          const data = await res.json();
+          const rate = Number(data?.promedio || data?.venta || data?.compra);
+          if (!rate || Number.isNaN(rate) || rate <= 0) throw new Error("Tasa inválida");
+          return {
+            rate,
+            effectiveDate: parseSpanishFechaValor(data?.fechaActualizacion),
+            priority: 1,
+          };
+        },
+      ];
+
+      try {
+        const settled = await Promise.allSettled(sources.map((fn) => fn()));
+        const valid = settled
+          .filter((r) => r.status === "fulfilled" && r.value && r.value.rate > 0)
+          .map((r) => r.value);
+
+        if (!valid.length) throw new Error("Ninguna fuente respondió");
+
+        // Elegimos la tasa con Fecha Valor más reciente; si empatan, priorizamos la directa del BCV
+        valid.sort((a, b) => {
+          const dateCmp = (b.effectiveDate || "").localeCompare(a.effectiveDate || "");
+          if (dateCmp !== 0) return dateCmp;
+          return b.priority - a.priority;
+        });
+
+        const best = valid[0];
+        state.bcvRate = Number(best.rate.toFixed(2));
+        state.bcvManual = false;
+        state.bcvUpdatedAt = new Date().toLocaleTimeString("es-VE", {
+          hour: "2-digit",
+          minute: "2-digit",
+        });
+        state.bcvDateLabel = best.effectiveDate ? isoToDisplay(best.effectiveDate) : "";
+
+        if (state.isAdmin) saveBoardToCloud();
+        if (!silent) {
+          showToast(
+            `Tasa BCV actualizada: Bs. ${state.bcvRate.toFixed(2)}${
+              state.bcvDateLabel ? ` (${state.bcvDateLabel})` : ""
+            }`
+          );
         }
       } catch (err) {
         if (!silent) showToast("Sin conexión al BCV; usando última tasa.");
@@ -1397,6 +1472,8 @@
                       ? `<div class="text-[10px] font-semibold text-blue-200/90 mt-0.5">Valor ${esc(
                           state.bcvDateLabel
                         )}</div>`
+                      : state.bcvManual
+                      ? `<div class="text-[10px] font-semibold text-[#FDE047]/90 mt-0.5">Manual</div>`
                       : ""
                   }
                 </button>
@@ -1921,7 +1998,6 @@
                                       ? `${p.fixedTouches || 0} fijas + ${p.extraTouches} ext.`
                                       : `${totalT} ${totalT === 1 ? "toque" : "toques"}`;
 
-                                  // Vista pública básica
                                   if (!state.isAdmin) {
                                     return `
                                       <div class="rounded-2xl border border-slate-200 p-3 flex items-center justify-between gap-2">
@@ -1955,7 +2031,6 @@
                                     `;
                                   }
 
-                                  // Vista Admin completa
                                   const dUsd = Number(p.diffUsd) || 0;
                                   const dVes = Number(p.diffVes) || 0;
                                   const diffBadge =
@@ -2477,10 +2552,12 @@
                             state.bcvRate
                           }" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm font-bold" />
                           ${
-                            state.bcvUpdatedAt && !state.bcvManual
+                            state.bcvManual
+                              ? `<p class="text-[11px] font-semibold text-amber-700">Tasa fijada manualmente (toca "Actualizar en vivo" para volver al BCV).</p>`
+                              : state.bcvUpdatedAt
                               ? `<p class="text-[11px] font-semibold text-slate-500">Actualizada hoy a las ${esc(
                                   state.bcvUpdatedAt
-                                )}</p>`
+                                )}${state.bcvDateLabel ? ` • Valor ${esc(state.bcvDateLabel)}` : ""}</p>`
                               : ""
                           }
                         </div>
@@ -2991,6 +3068,7 @@
       });
     }
 
+    let initialBcvChecked = false;
     if (boardDocRef) {
       onSnapshot(
         boardDocRef,
@@ -3001,6 +3079,7 @@
             if (typeof data.bcvRate === "number" && data.bcvRate > 0) state.bcvRate = data.bcvRate;
             if (typeof data.bcvManual === "boolean") state.bcvManual = data.bcvManual;
             if (data.bcvUpdatedAt) state.bcvUpdatedAt = data.bcvUpdatedAt;
+            if (typeof data.bcvDateLabel === "string") state.bcvDateLabel = data.bcvDateLabel;
             if (data.dakaPaidUntil) state.dakaPaidUntil = data.dakaPaidUntil;
             if (data.balysPaidUntil) state.balysPaidUntil = data.balysPaidUntil;
             if (data.expectedPayDate) state.expectedPayDate = data.expectedPayDate;
@@ -3013,15 +3092,28 @@
             if (data.fontFamily) state.fontFamily = data.fontFamily;
             render();
           }
+          if (!initialBcvChecked) {
+            initialBcvChecked = true;
+            if (!state.bcvManual) fetchLiveBcvRate(true);
+          }
         },
         (err) => {
           console.warn("Lectura Firestore pendiente:", err.message);
+          if (!initialBcvChecked) {
+            initialBcvChecked = true;
+            if (!state.bcvManual) fetchLiveBcvRate(true);
+          }
         }
       );
     }
 
     render();
-    fetchLiveBcvRate(true);
+    setTimeout(() => {
+      if (!initialBcvChecked) {
+        initialBcvChecked = true;
+        if (!state.bcvManual) fetchLiveBcvRate(true);
+      }
+    }, 2500);
   </script>
 </body>
 </html>
